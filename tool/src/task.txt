@@ -1,0 +1,26 @@
+Write a faster version of one C function. It replaces the compiled function in programs that are running, so it must
+behave exactly the same for every input: same result, same writes to memory, nothing else.
+
+The function, as {file} has it: {name}
+What it does: {about}
+Your function must be: {signature}
+
+The original source:
+{old_source}
+
+Rules. Code that breaks one is refused before it runs:
+- One file of C for gcc on x86-64 Linux. The function is named kinship_new. Helpers are static inline.
+- Only the headers stdint.h, stddef.h, immintrin.h. No calls of any library function, also not memcpy or memset.
+- Constants and constant tables are fine if they are `static const`, aligned to 16 bytes at most. No variable that keeps its value between calls, no global that is not static (it would be reached through a table the block does not have).
+- At most {room} bytes in all, code and constants together.
+- The processor has these extensions: {features}. Nothing else. Use __attribute__((target("..."))) on the function.
+- No inline assembly that leaves the function, no system calls, no cpuid, no timers.
+- Never read or write outside of what the original reads or writes. Not even one byte before or after the buffer.
+- Also right for: length 0, null pointers where the original allows them, unaligned pointers, the largest lengths,
+  and starting values that the original accepts but would not itself give back.
+
+What decides speed: how the program really calls it. Share of calls by the size argument:
+{sizes}
+
+{earlier}
+Answer with the C code only, in one block. No explanation.
