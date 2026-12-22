@@ -1,0 +1,10 @@
+#!/bin/bash
+# Run a command inside the lab VM, or open an interactive SSH shell if no args are given.
+
+VM_DIR="${LAB:-$HOME/kinship/vm}"
+
+if [ $# -gt 0 ]; then
+    exec ssh -F "${VM_DIR}/ssh_config" -o BatchMode=yes kin "$@"
+else
+    exec ssh -F "${VM_DIR}/ssh_config" kin
+fi
