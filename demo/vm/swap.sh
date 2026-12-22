@@ -74,6 +74,7 @@ case "$action" in
 esac
 
 sudo depmod
+sudo update-initramfs -u -k "$(uname -r)"
 sudo systemctl start virtax-storage virtax-worker
 sleep 5
 
