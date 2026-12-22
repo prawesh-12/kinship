@@ -1,0 +1,120 @@
+{
+ "live_calls": 300,
+ "seconds": 36.1,
+ "candidates": {
+  "-": {
+   "finished": "300/300",
+   "calls_that_differ": 0,
+   "first_difference_at_call": null,
+   "sizes_that_differ": [],
+   "only_in_memory_not_in_registers": 0,
+   "dead_stack_bytes_max": 0,
+   "physical_pages_differ_max": 1,
+   "old_us_total": 24635,
+   "new_us_total": 24300,
+   "cold_us_total": [
+    167661,
+    126150
+   ],
+   "setup_us_median": 344,
+   "compare_us_median": 78
+  },
+  "BAD_EMPTY.bin": {
+   "finished": "300/300",
+   "calls_that_differ": 8,
+   "first_difference_at_call": 5,
+   "sizes_that_differ": [
+    0
+   ],
+   "only_in_memory_not_in_registers": 8,
+   "dead_stack_bytes_max": 42,
+   "physical_pages_differ_max": 5,
+   "old_us_total": 24635,
+   "new_us_total": 3563,
+   "cold_us_total": [
+    167661,
+    131285
+   ],
+   "setup_us_median": 372,
+   "compare_us_median": 77
+  },
+  "BAD_LENGTH.bin": {
+   "finished": "300/300",
+   "calls_that_differ": 21,
+   "first_difference_at_call": 21,
+   "sizes_that_differ": [
+    66216,
+    67573,
+    67923,
+    69431
+   ],
+   "only_in_memory_not_in_registers": 0,
+   "dead_stack_bytes_max": 48,
+   "physical_pages_differ_max": 54,
+   "old_us_total": 24635,
+   "new_us_total": 2422,
+   "cold_us_total": [
+    167661,
+    88552
+   ],
+   "setup_us_median": 373,
+   "compare_us_median": 77
+  },
+  "BAD_TAIL.bin": {
+   "finished": "300/300",
+   "calls_that_differ": 242,
+   "first_difference_at_call": 0,
+   "sizes_that_differ": [
+    30,
+    31,
+    34,
+    36
+   ],
+   "only_in_memory_not_in_registers": 242,
+   "dead_stack_bytes_max": 37,
+   "physical_pages_differ_max": 6,
+   "old_us_total": 24635,
+   "new_us_total": 3552,
+   "cold_us_total": [
+    167661,
+    107499
+   ],
+   "setup_us_median": 373,
+   "compare_us_median": 80
+  },
+  "GOOD.bin": {
+   "finished": "300/300",
+   "calls_that_differ": 0,
+   "first_difference_at_call": null,
+   "sizes_that_differ": [],
+   "only_in_memory_not_in_registers": 0,
+   "dead_stack_bytes_max": 37,
+   "physical_pages_differ_max": 5,
+   "old_us_total": 24635,
+   "new_us_total": 3642,
+   "cold_us_total": [
+    167661,
+    100644
+   ],
+   "setup_us_median": 381,
+   "compare_us_median": 76
+  },
+  "SAME.bin": {
+   "finished": "300/300",
+   "calls_that_differ": 0,
+   "first_difference_at_call": null,
+   "sizes_that_differ": [],
+   "only_in_memory_not_in_registers": 0,
+   "dead_stack_bytes_max": 0,
+   "physical_pages_differ_max": 4,
+   "old_us_total": 24635,
+   "new_us_total": 24536,
+   "cold_us_total": [
+    167661,
+    144993
+   ],
+   "setup_us_median": 381,
+   "compare_us_median": 73
+  }
+ }
+}
