@@ -1,0 +1,191 @@
+//! Which shared layers a machine should have under it, given the improvements that are wanted.
+//!
+//! Layers are whole pages. So when two improvements change the same page, the higher one hides the lower one there.
+//! Three rules keep that safe:
+//! 1. Every layer is made over all the code layers below it, also those of withdrawn improvements ([`below`]).
+//! 2. A code layer never leaves a running machine: a thread may be inside it. Only the door is taken out.
+//! 3. An improvement whose pages hold another one's door rests on it, and goes when that one goes ([`rests_on`]).
+
+/// One improvement: a better version of one function, for every machine that has `parent` under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Improvement {
+    pub id: String,
+    /// The shared layer it goes above: the highest that holds a page it changes.
+    pub parent: String,
+    /// The layers to put above the parent, lowest first: the new code, then the door. The last one is the door.
+    pub layers: Vec<String>,
+    /// How many of a hundred machines should have it: 0 withdraws it.
+    pub share: u8,
+    /// Its place among the improvements of one parent: a later one lies higher. No two have the same.
+    pub order: u64,
+    /// Improvements whose doors are in the pages of this one too.
+    pub rests_on: Vec<String>,
+}
+
+/// Whether `machine` is among the first `share` of a hundred. The answer never depends on when it is asked, and a
+/// machine that is in at 5 is still in at 50.
+pub fn chosen(improvement: &Improvement, machine: &str) -> bool {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64; // FNV-1a
+    for byte in improvement.id.bytes().chain([0]).chain(machine.bytes()) {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    (hash >> 32) % 100 < u64::from(improvement.share)
+}
+
+/// The shared layers `machine` should have, lowest first, given those it has. Asking again about the answer gives the
+/// same answer. A layer that belongs to no improvement is never moved nor dropped, and a code layer that is there
+/// stays: only its door goes.
+pub fn wanted(under: &[String], machine: &str, improvements: &[Improvement]) -> Vec<String> {
+    lay(under, improvements, |one| chosen(one, machine), |code| under.contains(code))
+}
+
+/// The layers to make a new improvement over, given a family's layers up to and with its parent: every code layer
+/// ever given out, and the door of each improvement that is not withdrawn, but for the one that is replaced.
+pub fn below(under: &[String], improvements: &[Improvement], replaces: Option<&str>) -> Vec<String> {
+    lay(under, improvements, |one| one.share > 0 && Some(one.id.as_str()) != replaces, |_| true)
+}
+
+fn lay(
+    under: &[String],
+    improvements: &[Improvement],
+    asked: impl Fn(&Improvement) -> bool,
+    keeps: impl Fn(&String) -> bool,
+) -> Vec<String> {
+    let mut sorted: Vec<&Improvement> = improvements.iter().collect();
+    sorted.sort_by_key(|one| one.order);
+    let mut open: Vec<&str> = Vec::new();
+    for one in &sorted {
+        if asked(one) && one.rests_on.iter().all(|id| open.contains(&id.as_str())) {
+            open.push(&one.id);
+        }
+    }
+    let ours = |layer: &String| improvements.iter().any(|one| one.layers.contains(layer));
+    let mut wanted = Vec::new();
+    for layer in under.iter().filter(|layer| !ours(layer)) {
+        wanted.push(layer.clone());
+        for one in sorted.iter().filter(|one| one.parent == *layer) {
+            let Some((door, code)) = one.layers.split_last() else { continue };
+            let is_open = open.contains(&one.id.as_str());
+            wanted.extend(code.iter().filter(|layer| is_open || keeps(layer)).cloned());
+            wanted.extend(is_open.then(|| door.clone()));
+        }
+    }
+    wanted
+}
+
+/// One call of the host module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    TakeOut { layer: String },
+    Insert { layer: String, above: String },
+}
+
+/// The calls that bring a running machine from `under` to `wanted`. Layers go out highest first and in lowest first:
+/// the door closes before its code goes, and the code is there before the door opens.
+pub fn steps(under: &[String], wanted: &[String]) -> Vec<Step> {
+    let mut steps: Vec<Step> = under
+        .iter()
+        .rev()
+        .filter(|layer| !wanted.contains(layer))
+        .map(|layer| Step::TakeOut { layer: layer.clone() })
+        .collect();
+    for pair in wanted.windows(2).filter(|pair| !under.contains(&pair[1])) {
+        steps.push(Step::Insert { layer: pair[1].clone(), above: pair[0].clone() });
+    }
+    steps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(ToString::to_string).collect()
+    }
+
+    fn faster(share: u8) -> Improvement {
+        Improvement {
+            id: "adler-1".into(),
+            parent: "base".into(),
+            layers: names(&["code", "door"]),
+            share,
+            order: 1,
+            rests_on: vec![],
+        }
+    }
+
+    fn second(share: u8, rests_on: &[&str]) -> Improvement {
+        let layers = names(&["code2", "door2"]);
+        Improvement { id: "crc-1".into(), layers, order: 2, rests_on: names(rests_on), ..faster(share) }
+    }
+
+    #[test]
+    fn a_new_fork_of_an_old_point_gets_the_layers_above_the_parent() {
+        assert_eq!(wanted(&names(&["base", "point"]), "m1", &[faster(100)]), names(&["base", "code", "door", "point"]));
+    }
+
+    #[test]
+    fn asking_twice_changes_nothing() {
+        let once = wanted(&names(&["base", "point"]), "m1", &[faster(100)]);
+        assert_eq!(wanted(&once, "m1", &[faster(100)]), once);
+        assert_eq!(steps(&once, &once), vec![]);
+    }
+
+    #[test]
+    fn the_code_goes_in_before_the_door_and_only_the_door_goes_out() {
+        let insert = |layer: &str, above: &str| Step::Insert { layer: layer.into(), above: above.into() };
+        let old = names(&["base", "point"]);
+        let new = wanted(&old, "m1", &[faster(100)]);
+        assert_eq!(steps(&old, &new), vec![insert("code", "base"), insert("door", "code")]);
+        let back = wanted(&new, "m1", &[faster(0)]);
+        assert_eq!(back, names(&["base", "code", "point"]));
+        assert_eq!(steps(&new, &back), vec![Step::TakeOut { layer: "door".into() }]);
+        let again = wanted(&back, "m1", &[faster(100)]);
+        assert_eq!(steps(&back, &again), vec![insert("door", "code")]);
+    }
+
+    #[test]
+    fn a_machine_that_never_had_it_and_a_stranger_get_nothing() {
+        assert_eq!(wanted(&names(&["base", "point"]), "m1", &[faster(0)]), names(&["base", "point"]));
+        assert_eq!(wanted(&names(&["other", "point"]), "m1", &[faster(100)]), names(&["other", "point"]));
+    }
+
+    #[test]
+    fn a_growing_share_only_adds_machines_and_comes_out_about_right() {
+        let machines: Vec<String> = (0..1000).map(|index| format!("mch_{index}")).collect();
+        let at = |share| machines.iter().filter(|machine| chosen(&faster(share), machine)).collect::<Vec<_>>();
+        let (few, half) = (at(5), at(50));
+        assert!(few.iter().all(|machine| half.contains(machine)));
+        assert!((25..=85).contains(&few.len()) && (430..=570).contains(&half.len()), "{} {}", few.len(), half.len());
+        assert_eq!((at(0).len(), at(100).len()), (0, 1000));
+    }
+
+    #[test]
+    fn two_improvements_of_one_parent_lie_in_their_order_whatever_order_they_are_told_in() {
+        let both = names(&["base", "code", "door", "code2", "door2", "point"]);
+        let start = names(&["base", "point"]);
+        assert_eq!(wanted(&start, "m1", &[second(100, &[]), faster(100)]), both);
+        assert_eq!(wanted(&both, "m1", &[faster(0), second(100, &[])]), names(&["base", "code", "code2", "door2", "point"]));
+        let only_second = wanted(&start, "m1", &[faster(0), second(100, &[])]);
+        assert_eq!(only_second, names(&["base", "code2", "door2", "point"]));
+        let insert = |layer: &str, above: &str| Step::Insert { layer: layer.into(), above: above.into() };
+        assert_eq!(steps(&only_second, &both), vec![insert("code", "base"), insert("door", "code")]);
+    }
+
+    #[test]
+    fn what_rests_on_a_withdrawn_improvement_goes_with_it_the_higher_door_first() {
+        let both = names(&["base", "code", "door", "code2", "door2", "point"]);
+        let back = wanted(&both, "m1", &[faster(0), second(100, &["adler-1"])]);
+        assert_eq!(back, names(&["base", "code", "code2", "point"]));
+        let out = |layer: &str| Step::TakeOut { layer: layer.into() };
+        assert_eq!(steps(&both, &back), vec![out("door2"), out("door")]);
+        assert_eq!(wanted(&names(&["base"]), "m1", &[second(100, &["lost"])]), names(&["base"]));
+    }
+
+    #[test]
+    fn a_new_one_is_made_over_every_code_layer_and_the_doors_still_open() {
+        let family = names(&["base"]);
+        assert_eq!(below(&family, &[faster(5), second(0, &[])], None), names(&["base", "code", "door", "code2"]));
+        assert_eq!(below(&family, &[faster(100)], Some("adler-1")), names(&["base", "code"]));
+    }
+}

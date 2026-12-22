@@ -1,0 +1,16 @@
+#!/bin/bash
+# Run the kinship CLI as root in the lab VM with virtax API env vars configured.
+
+# shellcheck source=/dev/null
+. ~/env
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+KINSHIP_HOME="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+KINSHIP_BIN="${SCRIPT_DIR}/../../../target/release/kinship"
+
+exec sudo env \
+    "PATH=$PATH" \
+    "VIRTAX_API=$VIRTAX_API" \
+    "VIRTAX_API_KEY=$VIRTAX_API_KEY" \
+    "KINSHIP_HOME=$KINSHIP_HOME" \
+    "$KINSHIP_BIN" "$@"
