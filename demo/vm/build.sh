@@ -30,7 +30,7 @@ fi
 cargo build --release -p virtax-worker -p virtax-vmm
 
 # The host module is compiled by virtax-host-module's build.rs for the running kernel.
-module_path="$(ls -t target/release/build/virtax-host-module-*/out/module/virtax_host.ko | head -n 1)"
+module_path="$(find target/release/build -path '*/out/module/virtax_host.ko' -printf '%T@ %p\n' | sort -rn | head -n 1 | cut -d' ' -f2-)"
 cp "$module_path" target/release/
 
 ls -l target/release/virtax-worker target/release/virtax-vmm target/release/virtax_host.ko
