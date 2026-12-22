@@ -209,3 +209,13 @@ fn callfile_round_trip() {
     assert_eq!(loaded.page(1).unwrap().unwrap()[0], 0x42);
     assert!(loaded.page(99).unwrap().is_none());
 }
+
+#[test]
+fn speed_loop_stub_encoding() {
+    let stub = kinship_twin::speed::assemble_loop_stub(0x1000, 0x1040).unwrap();
+    assert_eq!(stub.len(), 25);
+    assert_eq!(stub[15], 0xe8); // call rel32
+    let disp = i32::from_le_bytes(stub[16..20].try_into().unwrap());
+    assert_eq!(0x1000 + 20 + disp as i64, 0x1040);
+    assert_eq!(&stub[20..25], &[0x48, 0xff, 0xcd, 0x75, 0xe7]);
+}

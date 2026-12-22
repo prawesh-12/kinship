@@ -6,6 +6,7 @@ pub mod compare;
 pub mod machine;
 pub mod memory;
 pub mod pages;
+pub mod speed;
 pub mod state;
 pub mod walk;
 
