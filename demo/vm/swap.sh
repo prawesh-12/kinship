@@ -42,7 +42,9 @@ module_dest="$(cat "${BACKUP_DIR}/module-path")"
 
 sudo systemctl stop virtax-worker virtax-storage
 sleep 2
-sudo rmmod virtax_host
+if lsmod | grep -q '^virtax_host '; then
+    sudo rmmod virtax_host
+fi
 
 case "$action" in
     ours)
