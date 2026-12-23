@@ -294,17 +294,19 @@ pub fn check(
     let elf_path = out_dir.join("new.o.elf");
     let bin_path = out_dir.join("new.bin");
 
-    // Compile with gcc.
+    // Compile with gcc (aligned with build-code.sh flags).
     let (ok, gcc_out) = run_with_timeout(
         Command::new("gcc")
             .args([
-                "-O3",
+                "-O2",
                 "-fPIC",
                 "-ffreestanding",
+                "-fcf-protection=none",
                 "-fno-stack-protector",
                 "-fno-asynchronous-unwind-tables",
                 "-fno-jump-tables",
                 "-fno-plt",
+                "-ffunction-sections",
                 "-mno-red-zone",
                 "-Werror=implicit-function-declaration",
                 "-c",
@@ -361,6 +363,7 @@ pub fn check(
         Command::new("ld")
             .arg("-T")
             .arg(&flat_ld)
+            .args(["-e", "kinship_new"])
             .arg(&obj_path)
             .arg("-o")
             .arg(&elf_path),

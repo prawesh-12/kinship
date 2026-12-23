@@ -84,6 +84,7 @@ pub async fn watch_once(
             &card,
             &records,
             Some(&bin_path),
+            Some(rec),
             calls,
             0,
             None,

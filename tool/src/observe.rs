@@ -168,7 +168,7 @@ pub async fn top(
 
     // Aggregate counts by (file, function_name_or_offset).
     let mut lib_cache: BTreeMap<String, Option<Library>> = BTreeMap::new();
-    let mut agg: BTreeMap<(String, Option<String>), (usize, u64, String, String, Option<String>)> =
+    let mut agg: BTreeMap<(String, Option<String>, u64), (usize, u64, String, String, Option<String>)> =
         BTreeMap::new();
     let mut not_known = 0usize;
 
@@ -209,7 +209,8 @@ pub async fn top(
                 (None, String::new(), "no_door:unreadable".into(), None)
             };
 
-        let key = (aline.file.clone(), func_name);
+        let bucket_off = if func_name.is_some() { 0 } else { file_off };
+        let key = (aline.file.clone(), func_name, bucket_off);
         let entry = agg
             .entry(key)
             .or_insert((0, file_off, build_id, improve, improved_by));
@@ -221,7 +222,7 @@ pub async fn top(
     let denom = total_answers.max(1) as f64;
     let mut lines: Vec<TopLine> = agg
         .into_iter()
-        .map(|((file, function), (hits, offset, build_id, improve, improved_by))| TopLine {
+        .map(|((file, function, _), (hits, offset, build_id, improve, improved_by))| TopLine {
             share: hits as f64 / denom,
             file,
             build_id,

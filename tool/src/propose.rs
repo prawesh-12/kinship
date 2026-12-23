@@ -77,15 +77,26 @@ fn ask_proposer(command: &str, task: &str) -> anyhow::Result<String> {
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(task.as_bytes())?;
     }
-    let out = child.wait_with_output()?;
-    if !out.status.success() {
-        bail!(
-            "proposer failed ({}): {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    loop {
+        if let Some(_status) = child.try_wait()? {
+            let out = child.wait_with_output()?;
+            if !out.status.success() {
+                bail!(
+                    "proposer failed ({}): {}",
+                    out.status,
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            return Ok(extract_c_code(&String::from_utf8_lossy(&out.stdout)));
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("proposer command timed out after 600s");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    Ok(extract_c_code(&String::from_utf8_lossy(&out.stdout)))
 }
 
 /// Run the full propose loop for `card`. Returns the accepted try directory, if any.
@@ -130,7 +141,7 @@ pub async fn propose(
         .unwrap_or_else(|| "ssse3, pclmulqdq".into());
 
     // Baseline old-vs-old check (60 calls) to confirm determinism and gather size distribution.
-    let baseline = capture::judge_live(control, card, &place, &records, &scout, None, 60, 0).await?;
+    let baseline = capture::judge_live(control, card, &place, &records, &scout, None, None, 60, 0).await?;
     if baseline.old_against_old_different > 0 {
         bail!("cannot propose for {}: old against old differed on baseline", card.name);
     }
@@ -193,7 +204,7 @@ pub async fn propose(
 
         let new_bin = dir.join("new.bin");
         // Stage 1: fast 40-call filter.
-        let fast = capture::judge_live(control, card, &place, &records, &scout, Some(&new_bin), 40.min(calls), 0).await?;
+        let fast = capture::judge_live(control, card, &place, &records, &scout, Some(&new_bin), None, 40.min(calls), 0).await?;
         if !fast.different.is_empty() || !fast.not_finished.is_empty() {
             let total_bad = fast.different.len() + fast.not_finished.len();
             let first = fast
@@ -218,9 +229,11 @@ pub async fn propose(
         }
 
         // Stage 2: full verification.
-        let full = capture::judge_live(control, card, &place, &records, &scout, Some(&new_bin), calls, 40).await?;
+        let full = capture::judge_live(control, card, &place, &records, &scout, Some(&new_bin), None, calls, 40).await?;
         fs::write(dir.join("verdict.json"), serde_json::to_vec_pretty(&full)?)?;
         if full.accepted {
+            let author = command.split_whitespace().next().unwrap_or("proposer");
+            let _ = fs::write(dir.join("author.txt"), format!("{author}\n"));
             eprintln!(
                 "try {try_num}   {} bytes   gate ok   {} of {} the same   ACCEPTED",
                 gate_report.bytes, full.same, full.judged

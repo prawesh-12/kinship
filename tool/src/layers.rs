@@ -65,9 +65,11 @@ pub fn build(
             let mut bytes = crate::host::page(control, region.as_str(), page)?;
             for edit in page_edits {
                 let start = edit.offset as usize;
-                let end = start + edit.old.len();
+                let end = start
+                    .checked_add(edit.old.len())
+                    .context("edit offset overflow")?;
                 ensure!(
-                    edit.old.len() == edit.new.len() && bytes[start..end] == edit.old[..],
+                    end <= 4096 && edit.old.len() == edit.new.len() && bytes[start..end] == edit.old[..],
                     "page {page} offset {start} does not match expected original bytes"
                 );
                 bytes[start..end].copy_from_slice(&edit.new);

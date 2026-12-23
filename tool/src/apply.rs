@@ -121,13 +121,15 @@ pub async fn apply(
             "verdict {} does not say accepted: true",
             vp.display()
         );
-        if let Some(vsha) = val.get("sha256").and_then(|v| v.as_str()) {
-            ensure!(
-                vsha == bin_sha,
-                "verdict sha256 ({vsha}) does not match {} ({bin_sha})",
-                code_bin.display()
-            );
-        }
+        let vsha = val
+            .get("sha256")
+            .and_then(|v| v.as_str())
+            .with_context(|| format!("verdict {} is missing sha256 field", vp.display()))?;
+        ensure!(
+            vsha == bin_sha,
+            "verdict sha256 ({vsha}) does not match {} ({bin_sha})",
+            code_bin.display()
+        );
         Some(raw)
     } else if unjudged {
         None
@@ -284,6 +286,8 @@ pub async fn withdraw(control: &Control, id: &str) -> anyhow::Result<Vec<String>
         if let Some(rec) = records.iter_mut().find(|r| &r.id == wid) {
             rec.share = 0;
             record::keep(records_dir, rec)?;
+            // Give the worker a moment to drop the door layer before mending any private copies.
+            let _ = wait_settled(control, rec, Duration::from_secs(10));
             let _ = status::fix(control, rec, true).await;
             let _ = wait_settled(control, rec, Duration::from_secs(60));
         }

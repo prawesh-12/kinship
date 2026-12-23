@@ -175,6 +175,15 @@ pub fn point_of(machine: &str) -> anyhow::Result<String> {
     {
         return Ok(point.to_string());
     }
+    if let Some(sudo_user) = std::env::var("SUDO_USER").ok().filter(|s| !s.is_empty()) {
+        let sudo_family = format!("/home/{sudo_user}/family.json");
+        if let Ok(raw) = std::fs::read_to_string(&sudo_family)
+            && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+            && let Some(point) = val.get("point").and_then(|v| v.as_str())
+        {
+            return Ok(point.to_string());
+        }
+    }
     let home = std::env::var("HOME").unwrap_or_else(|_| "/home/ubuntu".into());
     let family_path = format!("{home}/family.json");
     if let Ok(raw) = std::fs::read_to_string(&family_path)

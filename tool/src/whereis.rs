@@ -18,6 +18,7 @@ pub struct Place {
     pub function: RecFunction,
     pub entry_page: u64,
     pub free_page: u64,
+    pub base: String,
     pub parent: String,
     pub family: Vec<String>,
     pub size: u64,
@@ -49,6 +50,11 @@ pub async fn find(
 
     let entry_file_off = lib.file_offset(func.address);
     let entry_file_page = entry_file_off / 4096 * 4096;
+    ensure!(
+        entry_file_page >= lib.code.file,
+        "entry file page {entry_file_page:#x} precedes code segment start {:#x}",
+        lib.code.file
+    );
     let last_code_off = lib.code.file + lib.code.size.saturating_sub(1);
     let last_file_page = last_code_off / 4096 * 4096;
 
@@ -110,6 +116,24 @@ pub async fn find(
     let entry_slice_start = (entry_file_page - lib.code.file) as usize;
     let free_slice_start = (last_file_page - lib.code.file) as usize;
 
+    // Step 5: verify unmodified bytes on the entry page match the library file on disk.
+    let touched_by_records = |page: u64, off: usize| -> bool {
+        records.iter().any(|r| {
+            r.parent == parent
+                && r.edits.iter().any(|e| {
+                    e.page == page && off >= e.offset as usize && off < e.offset as usize + e.new.len()
+                })
+        })
+    };
+    if entry_slice_start + 4096 <= code.len() {
+        for off in 0..4096usize {
+            if !touched_by_records(entry_page, off) && pages[0][off] != code[entry_slice_start + off]
+            {
+                bail!("the pages found are not this library's (mismatch at entry page offset {off:#x})");
+            }
+        }
+    }
+
     if entry_slice_start + 4096 <= code.len() {
         code[entry_slice_start..entry_slice_start + 4096].copy_from_slice(&pages[0][..]);
     }
@@ -134,6 +158,7 @@ pub async fn find(
         },
         entry_page,
         free_page,
+        base,
         parent,
         family,
         size: region.size,

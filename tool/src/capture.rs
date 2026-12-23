@@ -100,7 +100,7 @@ pub async fn resolve_breakpoint(
     place: &Place,
     pid_override: Option<u32>,
 ) -> anyhow::Result<u64> {
-    let lines = atlas::of_family(&place.parent, &scout.point).await?;
+    let lines = atlas::of_family(&place.base, &scout.point).await?;
     let candidates: Vec<&atlas::Line> = lines
         .iter()
         .filter(|l| l.page == place.entry_page && l.address.is_some())
@@ -295,7 +295,8 @@ fn utc_now_iso() -> String {
 }
 
 /// Judge a single candidate binary (or old-against-old when `code_bin` is `None`)
-/// against live calls caught in `scout`.
+/// against live calls caught in `scout`. When `existing_record` is supplied,
+/// its exact shipped `edits` are tested instead of allocating a new free slot.
 #[allow(clippy::too_many_arguments)]
 pub async fn judge_live(
     control: &Control,
@@ -304,6 +305,7 @@ pub async fn judge_live(
     records: &[Record],
     scout: &Scout,
     code_bin: Option<&Path>,
+    existing_record: Option<&Record>,
     calls_wanted: usize,
     skip: usize,
 ) -> anyhow::Result<Verdict> {
@@ -314,7 +316,21 @@ pub async fn judge_live(
         puts: undo.clone(),
     };
 
-    let (version_name, sha256, candidates) = if let Some(bin_path) = code_bin {
+    let (version_name, sha256, candidates) = if let Some(rec) = existing_record {
+        let sha = code_bin
+            .and_then(|p| std::fs::read(p).ok())
+            .map(|b| crate::apply::sha256_hex(&b))
+            .unwrap_or_default();
+        let mut puts = undo.clone();
+        for edit in &rec.edits {
+            puts.push(Put {
+                page: edit.page,
+                offset: edit.offset as usize,
+                bytes: edit.new.clone(),
+            });
+        }
+        (rec.id.clone(), sha, vec![Version { name: rec.id.clone(), puts }])
+    } else if let Some(bin_path) = code_bin {
         let bin = std::fs::read(bin_path)
             .with_context(|| format!("reading candidate {}", bin_path.display()))?;
         let sha = crate::apply::sha256_hex(&bin);
@@ -499,11 +515,13 @@ pub async fn judge_live(
 }
 
 /// Judge a candidate on a freshly created scout (either `--of POINT` or `--from MACHINE`).
+#[allow(clippy::too_many_arguments)]
 pub async fn judge_with_scout(
     control: &Control,
     card: &Card,
     records: &[Record],
     code_bin: Option<&Path>,
+    existing_record: Option<&Record>,
     calls: usize,
     skip: usize,
     of_point: Option<&str>,
@@ -527,5 +545,5 @@ pub async fn judge_with_scout(
     };
     let _guard = scout::Guard(Some(scout.clone()));
 
-    judge_live(control, card, &place, records, &scout, code_bin, calls, skip).await
+    judge_live(control, card, &place, records, &scout, code_bin, existing_record, calls, skip).await
 }
