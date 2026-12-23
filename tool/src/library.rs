@@ -1,0 +1,152 @@
+//! ELF library inspection and function card definitions.
+
+use anyhow::{Context, bail, ensure};
+use object::{Object, ObjectSegment, ObjectSymbol, SegmentFlags, SymbolKind};
+use serde::{Deserialize, Serialize};
+
+/// Function metadata card (`kinship/functions/<lib>/<fn>/card.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Card {
+    pub file: String,
+    pub name: String,
+    pub signature: String,
+    pub arguments: usize,
+    #[serde(default)]
+    pub size_argument: Option<usize>,
+    pub returns: String,
+    pub repeatable: bool,
+    pub about: String,
+}
+
+impl Card {
+    pub fn load(path: &std::path::Path) -> anyhow::Result<Self> {
+        let raw = std::fs::read_to_string(path)
+            .with_context(|| format!("reading card {}", path.display()))?;
+        serde_json::from_str(&raw).with_context(|| format!("parsing card {}", path.display()))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Segment {
+    pub file: u64,
+    pub address: u64,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Function {
+    pub name: String,
+    pub address: u64,
+    pub size: u64,
+}
+
+/// Parsed ELF shared library: executable segment, build ID, and text symbols.
+pub struct Library {
+    pub bytes: Vec<u8>,
+    pub code: Segment,
+    pub build_id: String,
+    pub functions: Vec<Function>,
+}
+
+fn strip_symbol_version(name: &str) -> &str {
+    name.split('@').next().unwrap_or(name)
+}
+
+impl Library {
+    pub fn parse(bytes: Vec<u8>) -> anyhow::Result<Self> {
+        let file = object::File::parse(bytes.as_slice()).context("parsing ELF library")?;
+
+        let code_seg = file
+            .segments()
+            .find(|seg| matches!(seg.flags(), SegmentFlags::Elf { p_flags } if p_flags & 1 != 0))
+            .context("library has no executable segment")?;
+
+        let (file_off, _file_len) = code_seg.file_range();
+        let code = Segment {
+            file: file_off,
+            address: code_seg.address(),
+            size: code_seg.size(),
+        };
+
+        let build_id = file
+            .build_id()?
+            .map(|id| id.iter().map(|b| format!("{b:02x}")).collect::<String>())
+            .unwrap_or_default();
+
+        let code_end = code.address + code.size;
+        let mut functions = Vec::new();
+        for sym in file.dynamic_symbols().chain(file.symbols()) {
+            if sym.kind() != SymbolKind::Text || sym.size() == 0 {
+                continue;
+            }
+            let addr = sym.address();
+            if addr < code.address || addr >= code_end {
+                continue;
+            }
+            let Ok(raw_name) = sym.name() else { continue };
+            let name = strip_symbol_version(raw_name).to_string();
+            if name.is_empty() {
+                continue;
+            }
+            functions.push(Function {
+                name,
+                address: addr,
+                size: sym.size(),
+            });
+        }
+        functions.sort_by(|a, b| a.address.cmp(&b.address).then(a.name.cmp(&b.name)));
+        functions.dedup_by(|a, b| a.address == b.address && a.name == b.name);
+
+        Ok(Self {
+            bytes,
+            code,
+            build_id,
+            functions,
+        })
+    }
+
+    /// Look up a function by exact name. On failure, suggest nearby names.
+    pub fn function(&self, name: &str) -> anyhow::Result<&Function> {
+        if let Some(f) = self.functions.iter().find(|f| f.name == name) {
+            return Ok(f);
+        }
+        let mut hints: Vec<&str> = self
+            .functions
+            .iter()
+            .filter(|f| f.name.contains(name) || name.contains(&f.name))
+            .map(|f| f.name.as_str())
+            .take(5)
+            .collect();
+        if hints.is_empty() {
+            hints = self.functions.iter().map(|f| f.name.as_str()).take(5).collect();
+        }
+        bail!("function '{name}' not found; nearest: {}", hints.join(", "))
+    }
+
+    /// Find the function containing `file_offset`, if any.
+    pub fn function_at_offset(&self, file_offset: u64) -> Option<&Function> {
+        if file_offset < self.code.file {
+            return None;
+        }
+        let addr = file_offset - self.code.file + self.code.address;
+        self.functions
+            .iter()
+            .find(|f| addr >= f.address && addr < f.address + f.size)
+    }
+
+    /// Convert a virtual address within the executable segment into a file offset.
+    pub fn file_offset(&self, address: u64) -> u64 {
+        address - self.code.address + self.code.file
+    }
+
+    /// Copy of the executable segment rounded up to the next 4 KiB page boundary.
+    pub fn segment_bytes(&self) -> anyhow::Result<Vec<u8>> {
+        let start = self.code.file as usize;
+        ensure!(start <= self.bytes.len(), "code segment starts past end of file");
+        let len = (self.code.size as usize).div_ceil(4096) * 4096;
+        let mut out = vec![0u8; len];
+        let avail = (self.bytes.len() - start).min(len);
+        out[..avail].copy_from_slice(&self.bytes[start..start + avail]);
+        Ok(out)
+    }
+}
