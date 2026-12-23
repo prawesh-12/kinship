@@ -93,12 +93,13 @@ pub async fn find(
         .unwrap_or(0);
     let family_base: Vec<String> = chain_no_kin[..=parent_idx].to_vec();
 
-    let parent_records: Vec<Record> = records
+    let parent_imps: Vec<plan::Improvement> = records
         .iter()
         .filter(|r| r.parent == parent)
         .cloned()
+        .map(Into::into)
         .collect();
-    let family = plan::below(&family_base, &parent_records, replaces);
+    let family = plan::below(&family_base, &parent_imps, replaces);
 
     let mut code = lib.segment_bytes()?;
     let first_file_page = lib.code.file / 4096;

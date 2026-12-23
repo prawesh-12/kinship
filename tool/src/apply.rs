@@ -24,7 +24,7 @@ pub struct ApplyResult {
     pub id: String,
     pub share: u8,
     pub parent: String,
-    pub order: u32,
+    pub order: u64,
     pub rests_on: Vec<String>,
     pub has_it: usize,
     pub running: usize,
@@ -293,9 +293,17 @@ pub async fn withdraw(control: &Control, id: &str) -> anyhow::Result<Vec<String>
 }
 
 /// Return the smallest share >= `min_share` that selects at least one running machine.
-pub fn smallest_nonzero_share(min_share: u8, machine_ids: &[String]) -> u8 {
+pub fn smallest_nonzero_share(id: &str, min_share: u8, machine_ids: &[String]) -> u8 {
     for s in min_share..=100 {
-        if machine_ids.iter().any(|id| plan::chosen(s, id)) {
+        let imp = plan::Improvement {
+            id: id.to_string(),
+            parent: String::new(),
+            layers: Vec::new(),
+            share: s,
+            order: 0,
+            rests_on: Vec::new(),
+        };
+        if machine_ids.iter().any(|m| plan::chosen(&imp, m)) {
             return s;
         }
     }

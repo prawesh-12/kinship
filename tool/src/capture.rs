@@ -39,23 +39,18 @@ impl Source for ScoutSource<'_> {
 }
 
 /// Convert a virtax `Processor` protobuf snapshot into `kinship_twin::State`.
-pub fn processor_to_state(proc_state: &virtax_vmm::saved::Processor) -> State {
+pub fn processor_to_state(proc_state: &virtax_vmm::proto::saved::Processor) -> State {
     let msrs = proc_state
         .msrs
         .iter()
         .map(|m| (m.index, m.data))
-        .collect();
-    let cpuid = proc_state
-        .cpuid
-        .iter()
-        .map(|e| e.raw.clone())
         .collect();
     State {
         regs: proc_state.regs.clone(),
         sregs: proc_state.sregs.clone(),
         vector: Vector::Xsave(proc_state.xsave.clone()),
         xcrs: proc_state.xcrs.clone(),
-        cpuid,
+        cpuid: proc_state.cpuid.clone(),
         msrs,
     }
 }
@@ -127,7 +122,7 @@ pub async fn resolve_breakpoint(
         let mut hits: BTreeMap<u64, usize> = BTreeMap::new();
         for _ in 0..50 {
             if let Ok(resp) = orders.sample(SampleRequest {}).await {
-                for p in resp.into_inner().processors {
+                for p in resp.into_inner().places {
                     if p.user && p.page == Some(place.entry_page) {
                         *hits.entry(p.address & !4095).or_default() += 1;
                     }

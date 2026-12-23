@@ -136,7 +136,7 @@ pub async fn top(
             let Ok(resp) = client.sample(SampleRequest {}).await else {
                 continue;
             };
-            for proc_s in resp.into_inner().processors {
+            for proc_s in resp.into_inner().places {
                 total_answers += 1;
                 if !proc_s.user {
                     kernel_idle += 1;

@@ -78,10 +78,20 @@ pub async fn rollout(
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "unknown".into());
 
+    let records_before = apply::load_all_records()?;
+    let next_num = records_before
+        .iter()
+        .filter(|r| r.function.name == card.name)
+        .filter_map(|r| r.id.rsplit('-').next()?.parse::<u64>().ok())
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let predicted_id = crate::edits::short_id(&card.name, next_num);
+
     let machines = host::machines()?;
     let ids: Vec<String> = machines.keys().cloned().collect();
     let first_step = steps.first().copied().unwrap_or(5);
-    let first_used = apply::smallest_nonzero_share(first_step, &ids);
+    let first_used = apply::smallest_nonzero_share(&predicted_id, first_step, &ids);
 
     let applied = apply::apply(
         control,
@@ -100,7 +110,7 @@ pub async fn rollout(
         let used = if idx == 0 {
             first_used
         } else {
-            apply::smallest_nonzero_share(step, &ids)
+            apply::smallest_nonzero_share(&id, step, &ids)
         };
         if idx > 0 {
             apply::set_share(control, &id, used)?;

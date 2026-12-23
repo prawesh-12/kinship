@@ -100,15 +100,13 @@ fn cpuid_feature_flag(feat: CpuidFeature) -> Option<&'static str> {
         | CpuidFeature::INTEL486_FPU
         | CpuidFeature::PENTIUM
         | CpuidFeature::PENTIUMPRO
-        | CpuidFeature::P6
         | CpuidFeature::CMOV
         | CpuidFeature::FPU
         | CpuidFeature::FXSR
         | CpuidFeature::MMX
         | CpuidFeature::SSE
         | CpuidFeature::SSE2
-        | CpuidFeature::X64
-        | CpuidFeature::SAHF => None,
+        | CpuidFeature::X64 => None,
         CpuidFeature::SSE3 => Some("pni"),
         CpuidFeature::SSSE3 => Some("ssse3"),
         CpuidFeature::SSE4_1 => Some("sse4_1"),
@@ -335,7 +333,7 @@ pub fn check(
         }
         for (_off, reloc) in section.relocations() {
             let rtype = match reloc.flags() {
-                RelocationFlags::Elf { r_type } => r_type,
+                RelocationFlags::Elf { r_type } => r_type.0,
                 _ => 0,
             };
             let target_sym = match reloc.target() {

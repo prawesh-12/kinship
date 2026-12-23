@@ -120,7 +120,8 @@ pub fn inspect(
                 continue;
             }
             running += 1;
-            let chosen = plan::chosen(rec.share, machine_id);
+            let imp = rec.clone().into();
+            let chosen = plan::chosen(&imp, machine_id);
             let door_layer = format!("kin-{}.door", rec.id);
             let has_door_in_chain = region.under.iter().any(|l| l == &door_layer);
 
