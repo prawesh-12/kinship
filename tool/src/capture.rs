@@ -213,7 +213,7 @@ pub fn is_door(edit: &PageEdit) -> bool {
 fn undo(records: &[Record], place: &Place, tape: &mut Tape<'_>) -> anyhow::Result<Vec<Put>> {
     let mut puts = Vec::new();
     // The same page is another one in another family.
-    let of_it = records.iter().filter(|one| one.function.name == place.function.name && one.parent == place.parent);
+    let of_it = records.iter().filter(|one| one.function == place.function && one.parent == place.parent);
     let doors = of_it.flat_map(|one| &one.edits);
     for edit in doors.filter(|edit| is_door(edit)) {
         let at = edit.offset as usize;

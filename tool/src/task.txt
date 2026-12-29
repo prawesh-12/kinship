@@ -11,6 +11,7 @@ The original source:
 Rules. Code that breaks one is refused before it runs:
 - One file of C for gcc on x86-64 Linux. The function is named kinship_new. Helpers are static inline.
 - Only the headers stdint.h, stddef.h, immintrin.h. No calls of any library function, also not memcpy or memset.
+- You may leave rare or awkward calls to the original: declare `extern RETURN_TYPE kinship_old(ARGUMENTS);` with the same types as kinship_new, and `return kinship_old(...)` with the arguments as they came. It must find memory as it was when kinship_new was called, or changed only where it writes itself without reading first. A version that is right and fast for the common calls and leaves the others is better than one that is too long.
 - Constants and constant tables are fine if they are `static const`, aligned to 32 bytes at most. No variable that keeps its value between calls, no global that is not static (it would be reached through a table the block does not have).
 - At most {room} bytes in all, code and constants together. Too long is refused before it runs, so aim well below: share code between the sizes, and unroll little.
 - The processor has these extensions, by gcc's names: {features}. Nothing else. Use __attribute__((target("..."))) on the function.

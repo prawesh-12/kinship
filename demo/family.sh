@@ -1,12 +1,16 @@
 #!/bin/bash
 # Create a parent machine, capture a snapshot point, and spawn forks from it.
-# Writes metadata (point, frozen disk, network, parent, forks) to ~/family.json.
+# Writes metadata (point, frozen disk, network, parent, forks) to ~/family.json, or ~/family-WORK.json.
 #
 # Usage:
-#   family.sh [fork_count]    (default: 20)
+#   family.sh [fork_count] [work]    (default: 10, and the checksum loop of parent.sh)
+#     agent   what a coding agent's machine does: pip, git, archives, tests
+#     data    web pages from .warc.gz to clean text without duplicates
+#     rl      the image of a coding task, waiting for rollouts
 #
 # Optional env vars:
-#   MEMORY  RAM per machine (default: 512M)
+#   MEMORY  RAM per machine (default: 512M, and 768M for a work)
+#   NAME    A name of its own for the family, so that there can be two of one work
 
 set -euo pipefail
 
@@ -14,9 +18,11 @@ set -euo pipefail
 . ~/env
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-FORK_COUNT="${1:-20}"
-MEMORY="${MEMORY:-512M}"
-OUTPUT_FILE="$HOME/family.json"
+FORK_COUNT="${1:-10}"
+WORK="${2:-}"
+NAME="${NAME:-$WORK}"
+MEMORY="${MEMORY:-$([ -n "$WORK" ] && echo 768M || echo 512M)}"
+OUTPUT_FILE="$HOME/family${NAME:+-$NAME}.json"
 
 if [ -f "$OUTPUT_FILE" ]; then
     echo "There is a family already: family-remove.sh takes it away." >&2
@@ -43,7 +49,11 @@ vx disk grow "$boot_disk" 4G || true
 vx disk wait "$boot_disk"
 
 # Start the parent machine running parent.sh and wait until it reports progress.
-parent_script="$(cat "${SCRIPT_DIR}/parent.sh")"
+if [ -n "$WORK" ]; then
+    parent_script="$(cat "${SCRIPT_DIR}/work/begin.sh")"
+else
+    parent_script="$(cat "${SCRIPT_DIR}/parent.sh")"
+fi
 parent_id="$(vx machine create "$boot_disk" \
     --name "parent-$$" \
     --cpus 1 \
@@ -53,7 +63,19 @@ parent_id="$(vx machine create "$boot_disk" \
     --json \
     -- bash -c "$parent_script" | jq -r .id)"
 
+if [ -n "$WORK" ]; then
+    vx machine exec "$parent_id" -- mkdir -p /work
+    for file in common.py agent.sh "$WORK.sh" "$WORK.py"; do
+        vx machine fs write "$parent_id" "/work/$file" < "${SCRIPT_DIR}/work/$file" > /dev/null
+    done
+    vx machine exec "$parent_id" -- sh -c "echo $WORK > /work/begin"
+fi
+
 until vx machine exec "$parent_id" -- cat /progress 2>/dev/null; do
+    if vx machine exec "$parent_id" -- cat /work/failed 2>/dev/null; then
+        vx machine exec "$parent_id" -- tail -20 /work/made.txt >&2
+        exit 1
+    fi
     sleep 3
 done
 sleep 3
@@ -89,4 +111,4 @@ printf '%s\n' "${forks[@]}" | jq -R . | jq -s \
     '{point: $point, frozen: $frozen, net: $net, parent: $parent, forks: .}' \
     > "$OUTPUT_FILE"
 
-"${SCRIPT_DIR}/progress.sh"
+KINSHIP_FAMILY="$NAME" "${SCRIPT_DIR}/progress.sh"

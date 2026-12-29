@@ -1,7 +1,7 @@
 //! ELF library inspection and function card definitions.
 
 use anyhow::{Context, bail, ensure};
-use object::{Object, ObjectSegment, ObjectSymbol, SegmentFlags, SymbolKind};
+use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol, SegmentFlags, SymbolKind};
 use serde::{Deserialize, Serialize};
 
 /// Function metadata card (`kinship/functions/<lib>/<fn>/card.json`).
@@ -16,14 +16,29 @@ pub struct Card {
     pub returns: String,
     pub repeatable: bool,
     pub about: String,
+    /// The one build of the library this is about: needed for a function without a name, which is known by its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_id: Option<String>,
 }
 
 impl Card {
     pub fn load(path: &std::path::Path) -> anyhow::Result<Self> {
         let raw = std::fs::read_to_string(path)
             .with_context(|| format!("reading card {}", path.display()))?;
-        serde_json::from_str(&raw)
-            .with_context(|| format!("card {}: is every \"?\" filled in", path.display()))
+        let card: Self = serde_json::from_str(&raw)
+            .with_context(|| format!("card {}: is every \"?\" filled in", path.display()))?;
+        ensure!(
+            card.build_id.is_some() || !card.name.starts_with(UNNAMED),
+            "card {}: {} is a place in one build of the library: the card must have its build_id",
+            path.display(),
+            card.name
+        );
+        Ok(card)
+    }
+
+    /// The same function of the same file: a program may lie on a disk twice, as git does.
+    pub fn is_about(&self, function: &kinship_plan::record::Function) -> bool {
+        self.name == function.name && self.file == function.file
     }
 
     /// Whether `path`, as a running program maps it, is this card's library: programs show the file that
@@ -36,6 +51,9 @@ impl Card {
 pub fn is_library(named: &str, path: &str) -> bool {
     path.strip_prefix(named).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
+
+/// How a function is called that the library has no name for: this, and where it begins in the file.
+pub const UNNAMED: &str = "at_";
 
 #[derive(Debug, Clone)]
 pub struct Segment {
@@ -61,6 +79,31 @@ pub struct Library {
 
 fn strip_symbol_version(name: &str) -> &str {
     name.split('@').next().unwrap_or(name)
+}
+
+/// Where each function begins and how long it is, as the table for unwinding stacks has it: also for the many that
+/// have no name in a shipped library. Nothing when the table is written in another way than gcc and clang do.
+fn unwound(file: &object::File<'_>) -> Vec<(u64, u64)> {
+    let section = |name: &str| {
+        let found = file.section_by_name(name)?;
+        Some((found.address(), found.data().ok()?))
+    };
+    let (Some((at, table)), Some((frames_at, frames))) = (section(".eh_frame_hdr"), section(".eh_frame")) else {
+        return Vec::new();
+    };
+    let word = |bytes: &[u8], at: usize| Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    // Version 1; the places are 4 bytes each, counted from the table; the number of entries is 4 bytes.
+    if table.get(..4) != Some(&[1, 0x1b, 0x03, 0x3b]) {
+        return Vec::new();
+    }
+    let count = word(table, 8).unwrap_or(0).max(0) as usize;
+    let entry = |number: usize| {
+        let begins = at.checked_add_signed(i64::from(word(table, 12 + number * 8)?))?;
+        let frame = at.checked_add_signed(i64::from(word(table, 16 + number * 8)?))?.checked_sub(frames_at)? as usize;
+        // Length, the common part's place, where the function begins, and its size.
+        Some((begins, word(frames, frame + 12)? as u32 as u64))
+    };
+    (0..count).map_while(entry).collect()
 }
 
 impl Library {
@@ -104,6 +147,12 @@ impl Library {
                 address: addr,
                 size: sym.size(),
             });
+        }
+        for (address, size) in unwound(&file) {
+            let inside = (code.address..code_end).contains(&address);
+            if inside && size > 0 && !functions.iter().any(|named| named.address == address) {
+                functions.push(Function { name: format!("{UNNAMED}{:x}", address - code.address + code.file), address, size });
+            }
         }
         functions.sort_by(|a, b| a.address.cmp(&b.address).then(a.name.cmp(&b.name)));
         functions.dedup_by(|a, b| a.address == b.address && a.name == b.name);
@@ -164,7 +213,21 @@ impl Library {
 
 #[cfg(test)]
 mod tests {
-    use super::is_library;
+    use super::{Library, UNNAMED, is_library};
+
+    #[test]
+    fn functions_without_a_name_are_found_by_the_table_for_unwinding() {
+        // Any library of this computer has both kinds.
+        let Ok(bytes) = std::fs::read("/usr/lib/x86_64-linux-gnu/libz.so.1") else { return };
+        let library = Library::parse(bytes).unwrap();
+        let unnamed: Vec<_> = library.functions.iter().filter(|one| one.name.starts_with(UNNAMED)).collect();
+        assert!(!unnamed.is_empty());
+        for one in unnamed {
+            let offset = library.file_offset(one.address);
+            assert_eq!(one.name, format!("{UNNAMED}{offset:x}"));
+            assert_eq!(library.function_at_offset(offset + one.size - 1).unwrap().name, one.name);
+        }
+    }
 
     #[test]
     fn a_library_is_known_by_the_file_its_link_leads_to() {

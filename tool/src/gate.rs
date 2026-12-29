@@ -3,16 +3,20 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, bail};
 use iced_x86::{CpuidFeature, Decoder, DecoderOptions, FlowControl, Mnemonic, OpKind, Register};
+use kinship_plan::door;
 use object::{Object, ObjectSection, ObjectSymbol, RelocationFlags, SectionKind, SymbolKind};
 use serde::{Deserialize, Serialize};
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_ALIGN: u64 = kinship_plan::door::ALIGNED as u64;
+/// The original function, for new code that leaves some calls to it.
+const OLD: &str = "kinship_old";
 const ALLOWED_HEADERS: &[&str] = &["stdint.h", "stddef.h", "immintrin.h"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,27 +29,31 @@ pub struct GateReport {
     pub room: usize,
 }
 
-fn find_flat_ld() -> anyhow::Result<PathBuf> {
+fn guest_file(name: &str) -> anyhow::Result<PathBuf> {
     if let Ok(home) = std::env::var("KINSHIP_HOME") {
-        let p = PathBuf::from(home).join("tool/guest/flat.ld");
+        let p = PathBuf::from(home).join("tool/guest").join(name);
         if p.is_file() {
             return Ok(p);
         }
     }
-    let fallback = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("guest/flat.ld");
+    let fallback = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("guest").join(name);
     if fallback.is_file() {
         return Ok(fallback);
     }
-    bail!("could not locate flat.ld (set KINSHIP_HOME)")
+    bail!("could not locate {name} (set KINSHIP_HOME)")
 }
 
 /// Runs a compiler tool for at most 20 seconds. Gives whether it was content, and what it said.
 fn run(tool: &mut Command) -> anyhow::Result<(bool, String)> {
+    run_for(20, tool)
+}
+
+fn run_for(seconds: u32, tool: &mut Command) -> anyhow::Result<(bool, String)> {
     let mut timed = Command::new("timeout");
-    timed.arg("20").arg(tool.get_program()).args(tool.get_args());
+    timed.arg(seconds.to_string()).arg(tool.get_program()).args(tool.get_args());
     let done = timed.output().with_context(|| format!("{:?} does not start", tool.get_program()))?;
     if done.status.code() == Some(124) {
-        bail!("{:?} did not end within 20 s", tool.get_program());
+        bail!("{:?} did not end within {seconds} s", tool.get_program());
     }
     let said = [done.stdout, done.stderr].concat();
     Ok((done.status.success(), String::from_utf8_lossy(&said).into_owned()))
@@ -212,12 +220,14 @@ fn is_forbidden_mnemonic(m: Mnemonic) -> bool {
 }
 
 fn check_code_instructions(
-    code: &[u8],
-    total_len: usize,
+    bin: &[u8],
+    code_bytes: usize,
     cpu_flags: Option<&BTreeSet<String>>,
     reasons: &mut Vec<String>,
 ) -> BTreeSet<String> {
+    let (code, total_len) = (&bin[..code_bytes], bin.len());
     let mut needs = BTreeSet::new();
+    let mut to_old = BTreeSet::new();
     let mut decoder = Decoder::with_ip(64, code, 0, DecoderOptions::NONE);
     let mut info_factory = iced_x86::InstructionInfoFactory::new();
 
@@ -239,7 +249,10 @@ fn check_code_instructions(
             | FlowControl::ConditionalBranch
             | FlowControl::Call => {
                 let target = instr.near_branch_target();
-                if target >= code.len() as u64 {
+                if target == door::ORIGINAL as u64 {
+                    // The four bytes at the end say how far it is.
+                    to_old.insert(instr.next_ip() as usize - 4);
+                } else if target >= code.len() as u64 {
                     reasons.push(format!(
                         "branch/call at {ip:#x} targets {target:#x}, outside code ({:#x})",
                         code.len()
@@ -299,15 +312,58 @@ fn check_code_instructions(
         }
     }
 
+    // What door.rs will aim must be exactly the jumps, and no constant that looks like one.
+    if door::to_original(bin).into_iter().collect::<BTreeSet<_>>() != to_old {
+        reasons.push(format!("a constant, or something other than a jump or call, holds the place of {OLD}"));
+    }
     needs
 }
 
-/// Run the full static gate on `new_c`, writing `new.c`, `new.bin`, and `gate.json` into `out_dir`.
+/// A function's own `check.c`, beside its card: for what live calls may never show, such as an attack that the function
+/// is there to find.
+pub fn own_check(card: &Path) -> Option<PathBuf> {
+    Some(card.with_file_name("check.c")).filter(|file| file.is_file())
+}
+
+/// Builds the function's own check with the version's object file, and runs it: as nobody, when we are root, since the
+/// code runs outside of a twin here. It cannot ask Linux for anything, or it would not have come this far.
+fn run_own_check(check: &Path, obj: &Path, reasons: &mut Vec<String>) -> anyhow::Result<()> {
+    let dir = Command::new("mktemp").args(["-d", "/tmp/kinship-check.XXXXXX"]).output()?;
+    let dir = PathBuf::from(String::from_utf8_lossy(&dir.stdout).trim());
+    let done = (|| {
+        let program = dir.join("check");
+        let mut gcc = Command::new("gcc");
+        let (ok, said) = run(gcc.args(["-O2", "-w", "-o"]).args([&program, check, obj]))?;
+        anyhow::ensure!(ok, "{} does not build: {said}", check.display());
+        let mut own = if fs::metadata("/proc/self")?.uid() == 0 {
+            Command::new("chmod").args(["755"]).args([&dir, &program]).status()?;
+            let mut nobody = Command::new("setpriv");
+            nobody.args(["--reuid=65534", "--regid=65534", "--clear-groups", "--no-new-privs"]).arg(&program);
+            nobody
+        } else {
+            Command::new(&program)
+        };
+        run_for(60, &mut own)
+    })();
+    fs::remove_dir_all(&dir)?;
+    match done? {
+        (true, _) => {}
+        (false, said) => {
+            let said: Vec<&str> = said.lines().take(3).collect();
+            reasons.push(format!("the function's own check failed: {}", said.join("; ")));
+        }
+    }
+    Ok(())
+}
+
+/// Run the full static gate on `new_c`, writing `new.c`, `new.bin`, and `gate.json` into `out_dir`. What passes is also
+/// tried with `own_check`, if the function has one.
 pub fn check(
     new_c: &Path,
     out_dir: &Path,
     room: usize,
     cpu_flags: Option<&BTreeSet<String>>,
+    own_check: Option<&Path>,
 ) -> anyhow::Result<GateReport> {
     fs::create_dir_all(out_dir)
         .with_context(|| format!("creating gate output dir {}", out_dir.display()))?;
@@ -347,7 +403,9 @@ pub fn check(
                 "-malign-data=abi",
                 "-Werror=implicit-function-declaration",
                 "-c",
+                "-include",
             ])
+            .arg(guest_file("hidden.h")?)
             .arg(&src_dst)
             .arg("-o")
             .arg(&obj_path),
@@ -381,7 +439,11 @@ pub fn check(
             };
             if let Some(sym) = target_sym {
                 let name = sym.name().unwrap_or("?");
-                if sym.is_undefined() {
+                if sym.is_undefined() && name == OLD {
+                    if rtype != 2 && rtype != 4 {
+                        reasons.push(format!("{OLD} can only be called: it has no address to keep"));
+                    }
+                } else if sym.is_undefined() {
                     reasons.push(format!("it calls {name}, which is not there"));
                 } else if rtype != 2 && rtype != 4 {
                     reasons.push(format!(
@@ -395,7 +457,7 @@ pub fn check(
     }
 
     // Link with flat.ld (rejects mutable data / BSS).
-    let flat_ld = find_flat_ld()?;
+    let flat_ld = guest_file("flat.ld")?;
     let (ok, ld_out) = run(
         Command::new("ld")
             .arg("-T")
@@ -454,7 +516,10 @@ pub fn check(
     if code_bytes == 0 {
         reasons.push("kinship_new has no length: it must be a function of C".into());
     }
-    let needs = check_code_instructions(&bin[..code_bytes], total_bytes, cpu_flags, &mut reasons);
+    let needs = check_code_instructions(&bin, code_bytes, cpu_flags, &mut reasons);
+    if let Some(check) = own_check.filter(|_| reasons.is_empty()) {
+        run_own_check(check, &obj_path, &mut reasons)?;
+    }
 
     finish(out_dir, reasons, total_bytes, code_bytes, needs, room)
 }

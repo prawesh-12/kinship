@@ -6,7 +6,9 @@
 DEMO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 K="$DEMO/vm/k"
 FUNCTIONS="$DEMO/../functions/libz.so.1"
-FAMILY="$HOME/family.json"
+# Which family: that of family.sh's work, or name, in KINSHIP_FAMILY.
+export KINSHIP_FAMILY="${KINSHIP_FAMILY:-}"
+FAMILY="$HOME/family${KINSHIP_FAMILY:+-$KINSHIP_FAMILY}.json"
 mapfile -t forks < <(jq -r '.forks[]' "$FAMILY")
 
 fail() {

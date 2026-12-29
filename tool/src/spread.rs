@@ -1,8 +1,9 @@
-//! One improvement for many families: each other family here with the same library gets its own two layers, after a
-//! live check on calls of its own. The first verdict saves the writing, and never stands in for that check.
+//! One improvement for many families: each other family here with the same library, and each other copy of the file in
+//! a family, gets its own two layers, after a live check on calls of its own. The first verdict saves the writing, and never stands in for that check.
 
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail, ensure};
 use kinship_plan::record::Record;
@@ -10,6 +11,7 @@ use serde::Serialize;
 use virtax_host_module::Control;
 
 use crate::apply;
+use crate::atlas;
 use crate::capture::{self, Candidate};
 use crate::host::{self, SPREAD};
 use crate::library::Card;
@@ -23,6 +25,8 @@ use crate::whereis;
 pub struct Family {
     /// Its lowest layer, which no other family has.
     pub base: String,
+    /// The file there: a program may lie on a disk twice.
+    pub file: String,
     pub machines: usize,
     /// The improvement it has now, when it got one.
     pub id: Option<String>,
@@ -38,31 +42,47 @@ pub async fn spread(control: &Control, id: &str, plan: &Plan<'_>) -> anyhow::Res
     ensure!(record.share == 100, "{id} is at share {}: spread what its own family has in full", record.share);
     let mut found = Vec::new();
     for (base, ids) in scout::families()? {
-        let machines = host::machines()?;
-        if ids.iter().filter_map(|id| machines.get(id)).any(|region| region.under.contains(&record.parent)) {
-            continue;
-        }
         let Some(machine) = ids.first() else { continue };
-        eprintln!("{base}: {} machines", ids.len());
-        let mut family = Family { base, machines: ids.len(), id: None, not_judged: false, result: String::new() };
-        match give(control, record, plan, machine, &family.base).await {
-            Ok(Given::Now(new)) => {
-                family.result = format!("{new} is at 100");
-                family.id = Some(new);
+        let machines = host::machines()?;
+        let own = ids.iter().filter_map(|id| machines.get(id)).any(|region| region.under.contains(&record.parent));
+        for file in copies(record, &base, machine).await? {
+            if own && file == record.function.file {
+                continue;
             }
-            Ok(Given::Before(old)) => {
-                family.result = format!("has the same code already, as {old}");
-                family.id = Some(old);
+            eprintln!("{base}, {file}: {} machines", ids.len());
+            let mut family =
+                Family { base: base.clone(), file, machines: ids.len(), id: None, not_judged: false, result: String::new() };
+            match give(control, record, plan, machine, &base, &family.file).await {
+                Ok(Given::Now(new)) => {
+                    family.result = format!("{new} is at 100");
+                    family.id = Some(new);
+                }
+                Ok(Given::Before(old)) => {
+                    family.result = format!("has the same code already, as {old}");
+                    family.id = Some(old);
+                }
+                Err(why) => {
+                    family.not_judged = output::exit_code(&why) == output::EXIT_CANNOT_JUDGE;
+                    family.result = format!("left out: {why:#}");
+                }
             }
-            Err(why) => {
-                family.not_judged = output::exit_code(&why) == output::EXIT_CANNOT_JUDGE;
-                family.result = format!("left out: {why:#}");
-            }
+            eprintln!("  {}", family.result);
+            found.push(family);
         }
-        eprintln!("  {}", family.result);
-        found.push(family);
     }
     Ok(found)
+}
+
+/// The files of this name in the family's memory: the record's own path, and any other.
+async fn copies(record: &Record, base: &str, machine: &str) -> anyhow::Result<BTreeSet<String>> {
+    let own = &record.function.file;
+    let mut files = BTreeSet::from([own.clone()]);
+    for line in atlas::of_family(base, machine).await? {
+        if Path::new(&line.file).file_name() == Path::new(own).file_name() {
+            files.insert(line.file);
+        }
+    }
+    Ok(files)
 }
 
 enum Given {
@@ -70,9 +90,16 @@ enum Given {
     Before(String),
 }
 
-async fn give(control: &Control, record: &Record, plan: &Plan<'_>, machine: &str, base: &str) -> anyhow::Result<Given> {
+async fn give(
+    control: &Control,
+    record: &Record,
+    plan: &Plan<'_>,
+    machine: &str,
+    base: &str,
+    file: &str,
+) -> anyhow::Result<Given> {
     let from = apply::improvement_dir(&record.id);
-    let card = Card::load(&from.join("card.json"))?;
+    let card = Card { file: file.to_string(), ..Card::load(&from.join("card.json"))? };
     let records = apply::load_all_records()?;
     let place = whereis::find(control, &card, &records, None, Some(machine)).await?;
     ensure!(
@@ -81,12 +108,12 @@ async fn give(control: &Control, record: &Record, plan: &Plan<'_>, machine: &str
         card.file,
         place.function.build_id
     );
-    let code = |one: &Record| one.edits.iter().find(|edit| !capture::is_door(edit)).map(|edit| edit.new.clone());
-    if let Some(same) = records.iter().find(|one| Some(&one.id) == place.replaces.as_ref() && code(one) == code(record)) {
-        return Ok(Given::Before(same.id.clone()));
+    let code = |id: &str| fs::read(apply::improvement_dir(id).join("new.bin")).ok();
+    if let Some(same) = place.replaces.as_ref().filter(|same| code(same).is_some() && code(same) == code(&record.id)) {
+        return Ok(Given::Before(same.clone()));
     }
 
-    let dir = PathBuf::from(SPREAD).join(&record.id).join(base);
+    let dir = PathBuf::from(SPREAD).join(&record.id).join(base).join(file.replace('/', "_"));
     host::make_state_dir()?;
     fs::create_dir_all(&dir)?;
     for name in ["new.bin", "author.txt"] {
@@ -116,9 +143,9 @@ async fn give(control: &Control, record: &Record, plan: &Plan<'_>, machine: &str
 
 pub fn format(families: &[Family]) -> String {
     if families.is_empty() {
-        return "no other family runs here".into();
+        return "no other family runs here, and no other copy of the file".into();
     }
-    let line = |one: &Family| format!("{}  {} machines  {}", one.base, one.machines, one.result);
+    let line = |one: &Family| format!("{}  {}  {} machines  {}", one.base, one.file, one.machines, one.result);
     families.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
@@ -140,6 +167,7 @@ mod tests {
     fn a_family_left_out_is_never_an_ok() {
         let family = |id: Option<&str>, not_judged| Family {
             base: "b".into(),
+            file: "f".into(),
             machines: 1,
             id: id.map(String::from),
             not_judged,

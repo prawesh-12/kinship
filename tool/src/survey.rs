@@ -10,7 +10,7 @@ use iced_x86::{Decoder, DecoderOptions, FlowControl, Mnemonic};
 use kinship_plan::door;
 use serde::Serialize;
 
-use crate::library::Library;
+use crate::library::{Library, UNNAMED};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LibrarySurvey {
@@ -91,7 +91,7 @@ pub fn survey_file(path: &Path) -> anyhow::Result<LibrarySurvey> {
 
     // Two names of one place are one function.
     let mut functions: BTreeMap<u64, &[u8]> = BTreeMap::new();
-    for func in &lib.functions {
+    for func in lib.functions.iter().filter(|one| !one.name.starts_with(UNNAMED)) {
         let entry = (func.address - lib.code.address) as usize;
         if let Some(code) = seg.get(entry..entry + func.size as usize) {
             functions.insert(func.address, code);

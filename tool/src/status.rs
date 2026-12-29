@@ -113,7 +113,7 @@ fn state(
     }
     let same_function = records
         .iter()
-        .filter(|one| one.id != record.id && one.parent == record.parent && one.function.name == record.function.name);
+        .filter(|one| one.id != record.id && one.parent == record.parent && one.function == record.function);
     let mut has_earlier = false;
     for other in same_function {
         if has_new(control, &region.name, doors(other))? {

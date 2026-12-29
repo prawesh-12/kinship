@@ -1,6 +1,7 @@
 //! Locate a function's physical entry page, free room page, and shared parent layer.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use anyhow::{Context, bail, ensure};
 use kinship_plan::plan;
@@ -64,10 +65,10 @@ impl std::fmt::Display for OwnCopy {
 
 impl std::error::Error for OwnCopy {}
 
-/// The improvement of `name` that is given out now over one parent: a new one takes its place, and is built without
+/// The improvement of a function that is given out now over one parent: a new one takes its place, and is built without
 /// its door.
-fn newest_open<'a>(of_parent: &[&'a Record], name: &str) -> Option<&'a str> {
-    let open = of_parent.iter().filter(|one| one.function.name == name && one.share > 0);
+fn newest_open<'a>(of_parent: &[&'a Record], card: &Card) -> Option<&'a str> {
+    let open = of_parent.iter().filter(|one| card.is_about(&one.function) && one.share > 0);
     open.max_by_key(|one| one.order).map(|one| one.id.as_str())
 }
 
@@ -118,6 +119,13 @@ async fn find_in(
     let region = machines.get(machine).with_context(|| format!("machine {machine} does not run on this server"))?;
 
     let lib = Library::parse(vx::file(machine, &card.file)?)?;
+    ensure!(
+        card.build_id.as_ref().is_none_or(|wanted| *wanted == lib.build_id),
+        "the card of {} is about another build of {}, and not {}",
+        card.name,
+        card.file,
+        lib.build_id
+    );
     let function = lib.function(&card.name)?;
     ensure!(lib.code.file % 4096 == 0, "the code of {} does not begin at a page", card.file);
     let entry = (function.address - lib.code.address) as usize;
@@ -146,7 +154,7 @@ async fn find_in(
     let at = parent(control, &theirs, &[entry_page, free_page])?;
     let parent = theirs[at].clone();
     let of_parent: Vec<&Record> = records.iter().filter(|one| one.parent == parent).collect();
-    let replaces = replaces.or_else(|| newest_open(&of_parent, &card.name));
+    let replaces = replaces.or_else(|| newest_open(&of_parent, card));
     let improvements: Vec<plan::Improvement> = of_parent.iter().map(|one| (*one).clone().into()).collect();
     let family = plan::below(&theirs[..=at], &improvements, replaces);
 
@@ -210,7 +218,8 @@ async fn find_in(
 fn cards(card: &Card) -> anyhow::Result<BTreeSet<String>> {
     let mut names = BTreeSet::from([card.name.clone()]);
     for (_, other) in cycle::all_cards()? {
-        if other.file == card.file {
+        // A copy of the file, such as git's second one, has the same functions.
+        if Path::new(&other.file).file_name() == Path::new(&card.file).file_name() {
             names.insert(other.name);
         }
     }

@@ -14,7 +14,7 @@ obj="${2%.bin}.o"
 gcc -O2 -fPIC -ffreestanding -fcf-protection=none -fno-stack-protector \
     -fno-asynchronous-unwind-tables -fno-jump-tables -fno-plt \
     -ffunction-sections -mno-red-zone -malign-data=abi -Wall \
-    -c "$1" -o "$obj"
+    -include "${SCRIPT_DIR}/hidden.h" -c "$1" -o "$obj"
 
 ld -T "${SCRIPT_DIR}/flat.ld" -e kinship_new -o "${obj}.elf" "$obj"
 objcopy -O binary "${obj}.elf" "$2"

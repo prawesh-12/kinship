@@ -115,6 +115,7 @@ struct Loop<'a> {
     scout: Scout,
     flags: BTreeSet<String>,
     room: usize,
+    own_check: Option<PathBuf>,
 }
 
 enum Tried {
@@ -134,7 +135,7 @@ impl Loop<'_> {
 
     /// Gate, a few calls, all calls, speed. Every file of the try is in `dir`.
     async fn attempt(&self, dir: &Path, calls: usize) -> anyhow::Result<Tried> {
-        let gate = gate::check(&dir.join("new.c"), dir, self.room, Some(&self.flags))?;
+        let gate = gate::check(&dir.join("new.c"), dir, self.room, Some(&self.flags), self.own_check.as_deref())?;
         if !gate.passed {
             return Ok(Tried::Refused(format!("was refused by the gate: {}.", gate.reasons.join("; "))));
         }
@@ -176,7 +177,8 @@ pub async fn propose(
 
     let scout = scout::get(Origin::FamilyOf(&place.machine)).await?;
     let flags = cpu_flags(&scout)?;
-    let trying = Loop { control, card, place, records, scout, flags, room };
+    let own_check = gate::own_check(card_path);
+    let trying = Loop { control, card, place, records, scout, flags, room, own_check };
 
     let old = capture::judge(control, card, &trying.place, &trying.records, &trying.scout, &[], 60, 0).await?;
     let old = old.into_iter().next().context("no verdict")?;

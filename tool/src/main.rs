@@ -506,7 +506,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             Ok(worst.unwrap_or(output::EXIT_OK))
         }
         Command::Gate {
-            card: _,
+            card,
             new_c,
             out,
             room,
@@ -518,7 +518,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                     .filter(|f| !f.is_empty())
                     .collect::<BTreeSet<_>>()
             });
-            let report = kinship::gate::check(&new_c, &out, room, flags.as_ref())?;
+            let report = kinship::gate::check(&new_c, &out, room, flags.as_ref(), kinship::gate::own_check(&card).as_deref())?;
             output::show(json, &report, |r| {
                 if r.passed {
                     format!(

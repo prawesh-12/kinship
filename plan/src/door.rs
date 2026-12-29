@@ -58,7 +58,31 @@ pub fn redirect(code: &[u8], entry: usize, free: usize, new: &[u8]) -> Result<(E
     let short = i8::try_from(step as i64 - (entry as i64 + 2)).map_err(|_| NoDoor::NoPaddingNearby)?;
     // Two bytes jump, two are never reached: the whole first instruction is replaced, so none is left half.
     let door = vec![0xeb, short as u8, 0xcc, 0xcc];
-    Ok((edit(code, free, new.to_vec()), vec![jump(code, step, free).ok_or(NoDoor::NoRoom)?, edit(code, entry, door)]))
+    let new = aimed(new, entry, free).ok_or(NoDoor::NoRoom)?;
+    Ok((edit(code, free, new), vec![jump(code, step, free).ok_or(NoDoor::NoRoom)?, edit(code, entry, door)]))
+}
+
+/// Where new code is linked to believe the original is: far from anything of its own. See [`aimed`].
+pub const ORIGINAL: i64 = 0x1000_0000;
+
+/// The places in `new` that lead to the original: jumps and calls to [`ORIGINAL`].
+pub fn to_original(new: &[u8]) -> Vec<usize> {
+    let leads = |at: &usize| {
+        let far = new[*at..*at + 4].try_into().map(i32::from_le_bytes).unwrap_or(0);
+        i64::from(far) == ORIGINAL - (*at as i64 + 4)
+    };
+    (0..new.len().saturating_sub(3)).filter(leads).collect()
+}
+
+/// `new` as it is to lie at `free`: where it hands a call to the original, it goes on behind that one's first
+/// instruction, where the door is not.
+fn aimed(new: &[u8], entry: usize, free: usize) -> Option<Vec<u8>> {
+    let mut aimed = new.to_vec();
+    for at in to_original(new) {
+        let far = i32::try_from(entry as i64 + 4 - (free + at + 4) as i64).ok()?;
+        aimed[at..at + 4].copy_from_slice(&far.to_le_bytes());
+    }
+    Some(aimed)
 }
 
 /// The stepping stones to lay with the first improvement of a page: one for each of `entries`, all functions there that
@@ -210,6 +234,18 @@ mod tests {
                 };
             }
         }
+    }
+
+    #[test]
+    fn new_code_can_hand_a_call_to_the_original() {
+        // ret; jmp original; and a constant that only looks a little like it.
+        let mut new = vec![0xc3, 0xe9, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0x0f];
+        new[2..6].copy_from_slice(&((ORIGINAL - 6) as i32).to_le_bytes());
+        assert_eq!(to_original(&new), vec![2]);
+        let (made, _) = redirect(&library(), 0x60, 0x1800, &new).unwrap();
+        let far = i32::from_le_bytes(made.new[2..6].try_into().unwrap());
+        assert_eq!(0x1800 + 6 + far, 0x64, "behind the original's first instruction");
+        assert_eq!((made.new[..2].to_vec(), made.new[6..].to_vec()), (new[..2].to_vec(), new[6..].to_vec()));
     }
 
     #[test]

@@ -14,7 +14,7 @@ use virtax_vmm::SampleRequest;
 
 use crate::capture::is_door;
 use crate::host::{self, ATLAS_CACHE, FILES_CACHE};
-use crate::library::{Function, Library, is_library};
+use crate::library::{Function, Library, is_library, UNNAMED};
 use crate::scout::{self, Origin, Scout};
 use crate::{apply, atlas, cycle, status, vx};
 
@@ -24,7 +24,6 @@ pub enum Improve {
     CanHaveADoor,
     NoDoor(String),
     Improved,
-    TooLarge,
 }
 
 impl std::fmt::Display for Improve {
@@ -33,7 +32,6 @@ impl std::fmt::Display for Improve {
             Self::CanHaveADoor => to.write_str("can_have_a_door"),
             Self::NoDoor(why) => write!(to, "no_door:{why}"),
             Self::Improved => to.write_str("improved"),
-            Self::TooLarge => to.write_str("too_large"),
         }
     }
 }
@@ -51,6 +49,8 @@ pub struct TopLine {
     pub build_id: String,
     pub function: Option<String>,
     pub offset: u64,
+    /// How long the function is now.
+    pub size: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
     pub improve: Improve,
@@ -165,9 +165,6 @@ impl Files {
 }
 
 fn door_for(library: &Library, function: &Function) -> Improve {
-    if function.size > 4096 {
-        return Improve::TooLarge;
-    }
     let Ok(code) = library.segment_bytes() else { return Improve::NoDoor("its code cannot be read".into()) };
     let Some(free) = door::room(&code, library.code.size as usize, 64) else { return Improve::NoDoor("NoRoom".into()) };
     let entry = (function.address - library.code.address) as usize;
@@ -288,6 +285,7 @@ pub async fn top(control: &Control, asked: &Asked<'_>) -> anyhow::Result<TopRepo
                 build_id: library.map(|library| library.build_id.clone()).unwrap_or_default(),
                 function: name,
                 offset,
+                size: function.map_or(0, |function| function.size),
                 program,
                 improve,
                 improved_by: open.map(|record| record.id.clone()),
@@ -338,8 +336,7 @@ pub fn format(report: &TopReport, what_if: Option<f64>) -> String {
         }
         let mut text = match (&line.improve, &line.improved_by, line.improved_in) {
             (Improve::Improved, Some(id), Some((has, all))) => format!("improved: {id}, {has} of {all}"),
-            (Improve::CanHaveADoor, ..) => "can have a door".into(),
-            (Improve::TooLarge, ..) => "too large for our method".into(),
+            (Improve::CanHaveADoor, ..) => format!("can have a door ({} bytes)", line.size),
             (Improve::NoDoor(why), ..) => format!("no door: {why}"),
             (Improve::Improved, ..) => "improved".into(),
         };
@@ -379,6 +376,8 @@ pub fn begin_card(line: &TopLine) -> anyhow::Result<PathBuf> {
     let card = serde_json::json!({
         "file": file, "name": name, "signature": "?", "arguments": "?", "size_argument": "?", "returns": "?",
         "repeatable": "?", "about": "?",
+        // One without a name is known by its place, in this build alone.
+        "build_id": name.starts_with(UNNAMED).then_some(&line.build_id),
     });
     fs::write(&path, serde_json::to_vec_pretty(&card)?)?;
     Ok(path)

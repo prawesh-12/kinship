@@ -237,7 +237,7 @@ fn hides<'a>(records: &'a [Record], record: &Record) -> Option<&'a Record> {
         one.parent == record.parent
             && one.order > record.order
             && one.share > 0
-            && one.function.name != record.function.name
+            && one.function != record.function
             && !one.rests_on.contains(&record.id)
             && one.edits.iter().any(|edit| doors.contains(&edit.page))
     })
