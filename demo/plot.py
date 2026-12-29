@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Draw the two pictures of the README from measure.py's results.json, as SVG.
+"""Draw the pictures of the README, as SVG: from results.json of measure.py, or work.json of measure_work.py.
 
 Usage:
-  plot.py results.json OUT
+  plot.py results.json|work.json OUT
 """
 
 import json
@@ -42,9 +42,9 @@ def frame(title, under, ticks):
     return parts, at
 
 
-def save(path, parts, says):
+def save(path, parts, says, tall=HEIGHT):
     path.write_text(
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" font-family="system-ui, sans-serif" role="img">'
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {tall}" font-family="system-ui, sans-serif" role="img">'
         f"<title>{says}</title>" + "\n".join(parts) + "</svg>\n"
     )
     print(path)
@@ -100,12 +100,52 @@ def bars(delivery, restart, path):
     save(path, parts, "Seconds until 5, and 10, machines have the faster function, by Kinship and by making new machines")
 
 
+def jobs(results, path):
+    """One line for each kind of work: the middle gain, and from the worst round to the best."""
+    names = {"agent": "AI agents", "data": "Data preparation", "rl": "RL rollouts"}
+    kinds = {"clone": "git clone, checkout, fsck", "test": "clone and run the tests", "unpack": "unpack archives", "install": "pip install",
+             "whole job": "whole job", "seconds of the task": "one rollout"}
+    rows = [(names[work], kinds[kind], found) for work in names if work in results for kind in ("whole job", *kinds)
+            if (found := results[work]["kinds"].get(kind))]
+    # The data family has one kind of task, which is its whole job.
+    rows = list(dict.fromkeys((work, kind, json.dumps(found)) for work, kind, found in rows))
+    rows = [(work, kind, json.loads(found)) for work, kind, found in rows]
+    values = [found[key] for _, _, found in rows for key in ("worst_percent", "best_percent")]
+    low, high = min(-5, 5 * (min(values) // 5)), 5 * (max(values) // 5 + 1)
+    left, line, top = 330, 40, 100
+    tall = top + line * len(rows) + 44
+
+    def x(percent):
+        return left + (percent - low) / (high - low) * (WIDTH - left - 90)
+
+    parts = [f'<rect width="{WIDTH}" height="{tall}" fill="{SURFACE}"/>',
+             text(24, 34, "How much more work the same processor does", 20, INK, weight="600"),
+             text(24, 58, "In percent. A dot is the middle of all rounds and machines, a line goes from the worst to the best.")]
+    for tick in range(int(low), int(high) + 1, 5):
+        parts.append(f'<line x1="{x(tick):.1f}" x2="{x(tick):.1f}" y1="{top - 16}" y2="{tall - 40}" stroke="{QUIET if tick == 0 else GRID}"/>')
+        parts.append(text(x(tick), tall - 18, f"{tick}%", 14, anchor="middle"))
+    before = ""
+    for place, (work, kind, found) in enumerate(rows):
+        y = top + line * place + 8
+        whole = kind in ("whole job", "one rollout")
+        if work != before:
+            parts.append(text(24, y + 5, work, 15, INK, weight="600"))
+            before = work
+        parts.append(text(left - 14, y + 5, kind, 15, INK if whole else QUIET, "end", "600" if whole else "400"))
+        parts.append(f'<line x1="{x(found["worst_percent"]):.1f}" x2="{x(found["best_percent"]):.1f}" y1="{y}" y2="{y}" stroke="{BLUE}" stroke-width="{4 if whole else 2}" stroke-linecap="round" stroke-opacity="0.45"/>')
+        parts.append(f'<circle cx="{x(found["faster_percent"]):.1f}" cy="{y}" r="{7 if whole else 5}" fill="{BLUE}"/>')
+        parts.append(text(WIDTH - 24, y + 5, f'{found["faster_percent"]:+.1f}%'.replace("-", "\u2212"), 15, INK, "end", "600" if whole else "400"))
+    save(path, parts, "How much more work each workload does, from the worst round to the best", tall)
+
+
 def main():
     if len(sys.argv) != 3:
         raise SystemExit(__doc__)
     results = json.loads(pathlib.Path(sys.argv[1]).read_text())
     out = pathlib.Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
+    if "agent" in results:
+        jobs(results, out / "whole-jobs.svg")
     if "timeline" in results:
         work(results["timeline"], out / "work-over-time.svg")
     if "delivery" in results and "restart" in results:

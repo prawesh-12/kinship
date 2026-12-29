@@ -1,0 +1,126 @@
+{
+  "agent": {
+    "improvements": [
+      {
+        "id": "at_374dc0-1",
+        "author": "claude-opus-5-6, recorded"
+      },
+      {
+        "id": "at_374dc0-2",
+        "author": "claude-opus-5-6, recorded"
+      },
+      {
+        "id": "at_34f0-1",
+        "author": "claude-opus-5-6"
+      }
+    ],
+    "rounds": 5,
+    "machines": 3,
+    "kinds": {
+      "install": {
+        "before": 2.74,
+        "after": 2.7,
+        "faster_percent": 1.1,
+        "worst_percent": -1.1,
+        "best_percent": 3.0,
+        "same_against_same_percent": 0.7
+      },
+      "clone": {
+        "before": 2.94,
+        "after": 2.29,
+        "faster_percent": 28.5,
+        "worst_percent": 27.0,
+        "best_percent": 29.8,
+        "same_against_same_percent": 0.3
+      },
+      "unpack": {
+        "before": 0.58,
+        "after": 0.54,
+        "faster_percent": 7.4,
+        "worst_percent": -3.5,
+        "best_percent": 18.4,
+        "same_against_same_percent": 1.8
+      },
+      "test": {
+        "before": 3.24,
+        "after": 2.9,
+        "faster_percent": 12.1,
+        "worst_percent": 8.6,
+        "best_percent": 15.8,
+        "same_against_same_percent": 0.9
+      },
+      "whole job": {
+        "before": 9.51,
+        "after": 8.405,
+        "faster_percent": 12.8,
+        "worst_percent": 10.8,
+        "best_percent": 15.0,
+        "same_against_same_percent": 0.4
+      }
+    }
+  },
+  "data": {
+    "improvements": [
+      {
+        "id": "at_34f0-2",
+        "author": "claude-opus-5-6"
+      },
+      {
+        "id": "at_3340-1",
+        "author": "claude-opus-5-6"
+      }
+    ],
+    "rounds": 5,
+    "machines": 3,
+    "kinds": {
+      "shard": {
+        "before": 4.815,
+        "after": 4.64,
+        "faster_percent": 5.0,
+        "worst_percent": 0.4,
+        "best_percent": 9.6,
+        "same_against_same_percent": 1.4
+      },
+      "whole job": {
+        "before": 4.815,
+        "after": 4.64,
+        "faster_percent": 5.0,
+        "worst_percent": 0.4,
+        "best_percent": 9.6,
+        "same_against_same_percent": 1.4
+      }
+    }
+  },
+  "rl": {
+    "improvements": [
+      {
+        "id": "at_374dc0-3",
+        "author": "claude-opus-5-6, recorded"
+      },
+      {
+        "id": "at_374dc0-4",
+        "author": "claude-opus-5-6, recorded"
+      }
+    ],
+    "rounds": 5,
+    "machines": 3,
+    "kinds": {
+      "seconds of the task": {
+        "before": 2.129,
+        "after": 2.046,
+        "faster_percent": 4.4,
+        "worst_percent": -4.6,
+        "best_percent": 8.5,
+        "same_against_same_percent": 3.9
+      },
+      "rollouts a minute": {
+        "before": 61.5,
+        "after": 64.0,
+        "faster_percent": 4.9,
+        "worst_percent": -9.2,
+        "best_percent": 28.0,
+        "same_against_same_percent": 12.5
+      }
+    }
+  }
+}

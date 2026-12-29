@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 424" font-family="system-ui, sans-serif" role="img"><title>How much more work each workload does, from the worst round to the best</title><rect width="960" height="424" fill="#ffffff"/>
+<text x="24.0" y="34.0" font-size="20" fill="#191919" text-anchor="start" font-weight="600">How much more work the same processor does</text>
+<text x="24.0" y="58.0" font-size="15" fill="#666666" text-anchor="start" font-weight="400">In percent. A dot is the middle of all rounds and machines, a line goes from the worst to the best.</text>
+<line x1="330.0" x2="330.0" y1="84" y2="384" stroke="#e4e4e4"/>
+<text x="330.0" y="406.0" font-size="14" fill="#666666" text-anchor="middle" font-weight="400">-5%</text>
+<line x1="407.1" x2="407.1" y1="84" y2="384" stroke="#666666"/>
+<text x="407.1" y="406.0" font-size="14" fill="#666666" text-anchor="middle" font-weight="400">0%</text>
+<line x1="484.3" x2="484.3" y1="84" y2="384" stroke="#e4e4e4"/>
+<text x="484.3" y="406.0" font-size="14" fill="#666666" text-anchor="middle" font-weight="400">5%</text>
+<line x1="561.4" x2="561.4" y1="84" y2="384" stroke="#e4e4e4"/>
+<text x="561.4" y="406.0" font-size="14" fill="#666666" text-anchor="middle" font-weight="400">10%</text>
+<line x1="638.6" x2="638.6" y1="84" y2="384" stroke="#e4e4e4"/>
+<text x="638.6" y="406.0" font-size="14" fill="#666666" text-anchor="middle" font-weight="400">15%</text>
+<line x1="715.7" x2="715.7" y1="84" y2="384" stroke="#e4e4e4"/>
+<text x="715.7" y="406.0" font-size="14" fill="#666666" text-anchor="middle" font-weight="400">20%</text>
+<line x1="792.9" x2="792.9" y1="84" y2="384" stroke="#e4e4e4"/>
+<text x="792.9" y="406.0" font-size="14" fill="#666666" text-anchor="middle" font-weight="400">25%</text>
+<line x1="870.0" x2="870.0" y1="84" y2="384" stroke="#e4e4e4"/>
+<text x="870.0" y="406.0" font-size="14" fill="#666666" text-anchor="middle" font-weight="400">30%</text>
+<text x="24.0" y="113.0" font-size="15" fill="#191919" text-anchor="start" font-weight="600">AI agents</text>
+<text x="316.0" y="113.0" font-size="15" fill="#191919" text-anchor="end" font-weight="600">whole job</text>
+<line x1="573.8" x2="638.6" y1="108" y2="108" stroke="#257de0" stroke-width="4" stroke-linecap="round" stroke-opacity="0.45"/>
+<circle cx="604.6" cy="108" r="7" fill="#257de0"/>
+<text x="936.0" y="113.0" font-size="15" fill="#191919" text-anchor="end" font-weight="600">+12.8%</text>
+<text x="316.0" y="153.0" font-size="15" fill="#666666" text-anchor="end" font-weight="400">git clone, checkout, fsck</text>
+<line x1="823.7" x2="866.9" y1="148" y2="148" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-opacity="0.45"/>
+<circle cx="846.9" cy="148" r="5" fill="#257de0"/>
+<text x="936.0" y="153.0" font-size="15" fill="#191919" text-anchor="end" font-weight="400">+28.5%</text>
+<text x="316.0" y="193.0" font-size="15" fill="#666666" text-anchor="end" font-weight="400">clone and run the tests</text>
+<line x1="539.8" x2="650.9" y1="188" y2="188" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-opacity="0.45"/>
+<circle cx="593.8" cy="188" r="5" fill="#257de0"/>
+<text x="936.0" y="193.0" font-size="15" fill="#191919" text-anchor="end" font-weight="400">+12.1%</text>
+<text x="316.0" y="233.0" font-size="15" fill="#666666" text-anchor="end" font-weight="400">unpack archives</text>
+<line x1="353.1" x2="691.0" y1="228" y2="228" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-opacity="0.45"/>
+<circle cx="521.3" cy="228" r="5" fill="#257de0"/>
+<text x="936.0" y="233.0" font-size="15" fill="#191919" text-anchor="end" font-weight="400">+7.4%</text>
+<text x="316.0" y="273.0" font-size="15" fill="#666666" text-anchor="end" font-weight="400">pip install</text>
+<line x1="390.2" x2="453.4" y1="268" y2="268" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-opacity="0.45"/>
+<circle cx="424.1" cy="268" r="5" fill="#257de0"/>
+<text x="936.0" y="273.0" font-size="15" fill="#191919" text-anchor="end" font-weight="400">+1.1%</text>
+<text x="24.0" y="313.0" font-size="15" fill="#191919" text-anchor="start" font-weight="600">Data preparation</text>
+<text x="316.0" y="313.0" font-size="15" fill="#191919" text-anchor="end" font-weight="600">whole job</text>
+<line x1="413.3" x2="555.3" y1="308" y2="308" stroke="#257de0" stroke-width="4" stroke-linecap="round" stroke-opacity="0.45"/>
+<circle cx="484.3" cy="308" r="7" fill="#257de0"/>
+<text x="936.0" y="313.0" font-size="15" fill="#191919" text-anchor="end" font-weight="600">+5.0%</text>
+<text x="24.0" y="353.0" font-size="15" fill="#191919" text-anchor="start" font-weight="600">RL rollouts</text>
+<text x="316.0" y="353.0" font-size="15" fill="#191919" text-anchor="end" font-weight="600">one rollout</text>
+<line x1="336.2" x2="538.3" y1="348" y2="348" stroke="#257de0" stroke-width="4" stroke-linecap="round" stroke-opacity="0.45"/>
+<circle cx="475.0" cy="348" r="7" fill="#257de0"/>
+<text x="936.0" y="353.0" font-size="15" fill="#191919" text-anchor="end" font-weight="600">+4.4%</text></svg>

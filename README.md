@@ -1,18 +1,45 @@
 # Kinship
 
-**All machines of a family get a faster function at once, while they run. Nothing is restarted, and one command takes it back.**
+**AI agents run in thousands of machines that are copies of one. Kinship finds the function they all spend their time in, has a faster one written, tests it on live calls, and gives it to all of them at once, while they work. Nothing is restarted, and one command takes it back.**
 
-![What each running machine unzips over time, rising as the improvement arrives](demo/results/work-over-time.svg)
+![How much more work agents, data preparation and RL rollouts get done](demo/results/whole-jobs.svg)
 
-## What it does
+## What for
 
-Machines forked from one parent run the same code from the same shared memory. Kinship watches where such a family spends its time, and picks the hottest library function. It asks a model, or anyone, for a faster version in C. It does not trust the answer: each version runs beside the original, on real calls, in copies of a live machine. A version that behaves the same goes into the shared memory, first for one machine, then for all.
+Each session of a coding agent gets a machine of its own. [E2B](https://github.com/e2b-dev/runtime) runs one Firecracker microVM for each, and forks a live one into up to a hundred at a time. Those who train with reinforcement learning report far more: [one paper](https://arxiv.org/abs/2612.11230) quotes DeepSeek with over 380,000 sandboxes at once, and Kimi K3 with more than 50 million in all (the companies' own numbers). [FineWeb](https://arxiv.org/abs/2406.17557), a training set, was made from 96 crawls of the web.
 
-In our lab the family unzips data all day. `kinship cycle` found `adler32_z` in zlib, had Claude write a new one, and gave it to every machine. Then it looked again, found `crc32_z`, and did the same, in one run with no hand on it. Afterwards each machine unzipped 6.1 GB/s in place of 2.4. [What it said on the way](demo/results/cycle.jsonl).
+All these machines run the same few libraries, and nobody can stop them to install a faster one. A long agent session would lose its work. So we built three such workloads, and looked at where the time goes:
 
-## Why only virtax can do this
+| Family | What each machine does, again and again | Same tasks, before and after |
+|---|---|---|
+| **AI agents** | `pip install`, `git clone`, `checkout` and `fsck`, unpacking archives, running a test suite. No network, and each fork in its own order | 9.51 to 8.40 s: **12.8% more work** |
+| **Data preparation** | web pages from `.warc.gz`, text out of the HTML, poor pages and duplicates dropped, `.jsonl.gz` written and read back | 4.82 to 4.64 s: **5.0% more work** |
+| **RL rollouts** | a new machine for each: clone, put in a change, run the tests, give the reward | 2.13 to 2.05 s: 4.4%, hardly more than the noise |
 
-Virtax keeps a machine's memory as a stack of layers, and all forks of a point share the lower ones. A layer put in just above the shared parent is under every relative at once: those that run, those asleep, and those not made yet. No agent runs in the machines, and no program in them has to cooperate.
+`git clone` with its checks alone does 28.5% more. `pip install` gains nearly nothing (1.1%): its time goes to Python itself. These are whole tasks, processes and all, not a loop around one function. The old code against itself differs by 0.4% for the agents, 1.4% for the data and 3.9% for RL.
+
+What was replaced:
+
+| Function | Of | Who has the time | Faster, on live calls | Written by |
+|---|---|---|---|---|
+| `sha1_process` | git | 20% of the agents' time | 1.1 to 1.3 times | Claude, 2,496 bytes |
+| `inflate_fast` | zlib | 7% of the agents', 5% of the data family's | 1.2 to 1.7 times | Claude, 1,392 bytes |
+| `longest_match` | zlib | 11% of the data family's | 1.1 to 1.3 times | Claude, 402 bytes |
+| `crc32_z`, `adler32_z` | zlib | under 1% of either | 2.4 and 3.3 times | Claude, 784 and 928 bytes |
+
+The last line is a warning we took to heart. We began with the two checksums, in a loop that does little else, and there each machine unzips 6.1 GB/s in place of 2.4. In real work nobody would notice. That is why `kinship top` looks first at what really runs ([agents](demo/results/top-agent.json), [data](demo/results/top-data.json)).
+
+## Two ways to gain
+
+**A long session** (an agent at work for hours, a data job) gets the faster function in the middle of its work. No restart, no lost state. From the record to the last of 10 running machines it takes 0.15 s.
+
+**A short rollout** is over before anything could reach it. But it is born from the family's point, and has every improvement from birth. And `kinship spread ID` takes a version to every other family with the same build of the library: it is judged there anew, on that family's own calls, and a family where it fails, or gains nothing, is left out and told why. In our lab git's faster SHA-1 went from the agents to the RL family. The data family has no git, and was left out. `inflate_fast` went from the agents to the data family, and the RL family was left out: its calls are so short that nothing was gained.
+
+## What virtax makes possible
+
+Virtax keeps a machine's memory as a stack of layers, and all forks of a point share the lower ones. A layer put in just above the shared parent is under every relative at once: those that run, those asleep, and those not made yet. No agent of ours runs in the machines, and no program in them has to cooperate.
+
+Others let machines share the memory of a snapshot, too, and we tried parts of this with plain KVM. What helped here is that the layers are there already, in the host's own module, where one can go in *below* a running machine and come out again, and that a worker knows every machine's stack.
 
 ## How it works under the hood
 
@@ -42,21 +69,24 @@ flowchart TB
 
 **Putting a layer into a running machine.** The host module gets two new operations. `insert` puts a frozen layer into the stack below a running machine, right above a given one. `take_out` removes it. The module then drops the machine's mappings of just the pages that changed, so the next access finds the new page. The processor never sees half a page.
 
-**The door.** We build two layers. The *code layer* has the library's last code page, with the new function in the unused bytes behind the library's code. The *door layer* has the page of the original function, whose first instruction (`endbr64`, which does nothing there) becomes a jump to the new code. The code goes in first. Only the door is ever taken out, since a thread may still be inside the new code.
+**Finding the function.** The vmm says where each processor is, 100 times a second. That place in memory leads to a file and a function. Ubuntu removes the names of internal functions, and all the hot ones here were internal. So we take their borders from the table that every program has for unwinding its stack, and call them by their place: `at_374dc0` is git's SHA-1.
 
-That first instruction has four bytes, too few for a long jump. So it jumps to the filler right before the function, and the long jump is there. A thread that stands between the two when the door is taken out finds a no-operation, and runs on into the original function. Where that filler is too short, we use one before another function, and put a stepping stone in it for good: a jump back into the original's body. Our first design had no stones. The load test crashed one machine after 974 removals, and that is how we learned it.
+**The door.** We build two layers. The *code layer* has the last code page of the library, with the new function in the unused bytes behind the library's code. The *door layer* changes who runs it. The code goes in first. Only the door is ever taken out, since a thread may still be inside the new code. There are two kinds:
 
-**Delivery.** One JSON record says which layers belong above which parent, and which share of the machines gets them. The worker looks at its machines as soon as a record changes. A running machine is changed as it runs. A sleeping one gets the layers when its memory is made again. A new fork has them from birth. Which machines are in the first 5% follows from their id alone, so nothing has to be remembered.
+- *At the entry.* An exported function begins with `endbr64`, which does nothing there. It has four bytes, too few for a long jump. So it becomes a short one, to the filler right before the function, and the long jump is there. Where that filler is too short, we use one before another function, and put a stepping stone in it for good: a jump back into the original's body. Our first design had no stones. The load test crashed one machine after 974 removals, and that is how we learned it.
+- *At the calls.* An internal function begins with real work. Here each `call` of it gets the new target: one number of four bytes, in one page.
 
-**Holding a live machine and its twins.** A *scout* is a fork with no way out to the network. A hardware breakpoint stops it at the function's first instruction. We take its registers, and run that one call three times in tiny KVM machines of our own: the original twice, then the new version. Their memory comes from the held scout page by page, when it is first used. Then we compare the result, the registers that must be kept, and every byte the program could see. The original against itself must never differ. If it does, or if a call cannot finish in a twin, the answer is "cannot be judged", which is not "accepted".
+**Holding a live machine and its twins.** A *scout* is a fork with no way out to the network. A breakpoint in the scout's own copy of the function's page stops it there, in whichever process calls first: agents start a new `git` every second, each at another address. We take the registers, and run that one call three times in tiny KVM machines of our own: the original twice, then the new version. Their memory comes from the held scout page by page, when it is first used. Then we compare the result, the registers that must be kept, and every byte the program could see. The original against itself must never differ. If it does, or if a call cannot finish in a twin, the answer is "cannot be judged", which is not "accepted".
+
+**What live calls cannot show.** git's SHA-1 also looks for collision attacks. No live call has one, so a version that lost this would pass on every call we ever see. So a function may bring its own check, which each version must pass first. git's has the four published collisions and random blocks. The one for `inflate_fast` decodes random data with random codes, in buffers that end at pages nobody may touch. It found two accesses past a buffer in the version we wrote by hand.
 
 **Gate.** Before anything runs, the code is compiled and looked at instruction by instruction: no calls out, no system calls, no indirect jumps, no data that changes, no reads of thread memory, no processor feature the family lacks, and it must fit.
 
-**Observer.** The vmm says where each processor is, 100 times a second. That place in memory leads to a file and a function. No program or symbol is needed in the machines.
+**Delivery.** One JSON record says which layers belong above which parent, and which share of the machines gets them. The worker looks at its machines as soon as a record changes. A running machine is changed as it runs. A sleeping one gets the layers when its memory is made again. A new fork has them from birth. Which machines are in the first 5% follows from their id alone, so nothing has to be remembered.
 
 ## What we changed in virtax
 
-The branch has v0.1.23 merged, and these changes on top of it: about 1,900 lines, two fifths of them tests.
+The branch has v0.1.23 merged, and these changes on top of it: about 2,000 lines, two fifths of them tests.
 
 | Part | Files | What |
 |---|---|---|
@@ -71,31 +101,46 @@ This repository is the rest, and lies in the folder `kinship/` of that branch.
 | `plan/` | The rules, as plain functions: who gets what, and which layer goes where |
 | `twin/` | Runs one call with old and new code, and compares |
 | `tool/` | The command `kinship` |
-| `functions/` | For each function: its card, the original's source, and versions, right and wrong |
-| `demo/` | The lab, the demo, the load test, and the measurements |
+| `functions/` | For each function: its card, the original's source, its own check, and versions, right and wrong |
+| `demo/` | The lab, the three workloads in `demo/work/`, the demo, the load test, and the measurements |
 
 ## Numbers
 
-Measured on 29 December 2026 in a VM with 6 processors, on a laptop (Intel i5-12450H), with 10 forks of 512 MB. Machines inside a VM are slower than on a server.
+Measured on 29 and 30 December 2026 in a VM with 6 processors, on a laptop (Intel i5-12450H). Machines inside a VM are slower than on a server.
+
+**Whole jobs** ([work.json](demo/results/work.json)). The same tasks on the same machines, with the improvements given and taken by turns: with, without, without, with. Five rounds, 3 machines at once, processor time.
+
+| What | Before | After | More work, middle | Worst round | Best | Old against old |
+|---|---|---|---|---|---|---|
+| **Agents, whole job** | 9.51 s | 8.40 s | +12.8% | +10.8% | +15.0% | 0.4% |
+| `git clone`, `checkout`, `fsck` | 2.94 s | 2.29 s | +28.5% | +27.0% | +29.8% | 0.3% |
+| clone, and run the tests | 3.24 s | 2.90 s | +12.1% | +8.6% | +15.8% | 0.9% |
+| unpack archives | 0.58 s | 0.54 s | +7.4% | -3.5% | +18.4% | 1.8% |
+| `pip install` | 2.74 s | 2.70 s | +1.1% | -1.1% | +3.0% | 0.7% |
+| **Data, whole job** (20 shards) | 4.82 s | 4.64 s | +5.0% | +0.4% | +9.6% | 1.4% |
+| **One RL rollout**, by the clock | 2.13 s | 2.05 s | +4.4% | -4.6% | +8.5% | 3.9% |
+
+The one weak result is RL. A rollout takes two seconds, and two equal readings differ by 3.9%. Rollouts a minute went from 61.5 to 64, with even more noise. We think the gain is real, since `git` is the same as in the agents' machines, but these numbers alone do not show it.
+
+`demo/measure_work.py` makes these numbers. We did not change the workloads after we saw them.
+
+**The machinery**, with 10 forks of 512 MB that do nothing but pack, unpack and check data:
 
 | What | Number |
 |---|---|
-| `adler32`, as Python calls it | 3.1 to 10.1 GB/s |
-| `crc32` | 4.2 to 10.1 GB/s |
-| Unzipping | 2.4 to 6.1 GB/s |
 | From the record to the last of 10 running machines | 0.15 s, at worst 0.20 s |
-| Both functions back again | 0.41 s, at worst 0.46 s |
+| Two improvements back again | 0.41 s, at worst 0.46 s |
 | The other way: 10 new forks of a new point | 0.85 s, at worst 0.96 s, and the old ones' work is lost |
 | Longest pause a program saw in 25 s | 16 ms with 177 changes, 1.9 ms without any |
 | What `top` costs while it runs, at 100 samples a second | under 4%, about what two readings differ by anyway |
 | Making a scout, stopping it once, and removing it | 0.37 s |
 | How long a scout stands still for one judged call | 44 ms |
 
-It costs 20 KB of memory for both functions together, not for each machine. That saves little: the gain is time, and that nothing restarts.
+It costs 20 KB of memory for two functions together, not for each machine. That saves little: the gain is time, and that nothing restarts.
 
-The lines in the picture sometimes step down by a third. We think that is the laptop, whose processors are not all equally fast.
+![What each running machine unzips over time, rising as the improvement arrives](demo/results/work-over-time.svg)
 
-The whole table is [demo/results/table.md](demo/results/table.md). `demo/measure.py` makes every number in it.
+This picture is that same checksum loop. It shows the delivery, and not what a real job gains. The lines sometimes step down by a third. We think that is the laptop, whose processors are not all equally fast. The whole table is [demo/results/table.md](demo/results/table.md), from `demo/measure.py`.
 
 ![Seconds until 5 and 10 machines have the faster function](demo/results/delivery-against-restart.svg)
 
@@ -105,8 +150,9 @@ The whole table is [demo/results/table.md](demo/results/table.md). `demo/measure
 - **Wrong versions are caught.** Three were made by hand. Judged 10 times each on 300 calls, `wrong-late` and `wrong-tail` fell within 8 calls, every time. `wrong-final` is wrong in about 1 call of 100, and is the reason to go on judging: 9 of 10 judgements caught it, at about the 100th call, and **one did not**.
 - **One was given out on purpose.** We forced `wrong-final` past the judge to every machine. `watch` found it in its first round and took it back by itself. A rollout of another wrong one stopped at its first machine.
 - **Every way to come to an improvement was tried:** running, asleep, a new fork of the old point, a fork of an improved fork, after a restart of the worker, and the withdrawal in each case.
-- **Load test:** 30 minutes, 5 machines at work, the two improvements given and taken 8,342 times, 59 machines put to sleep and woken in between. No wrong result, no restart. 11 changes took longer than a second, the longest 5.1 s. An earlier run is how we found that our first door was not safe to take out.
+- **Load test,** on the checksum family: 30 minutes, 5 machines at work, the two improvements given and taken 8,342 times, 59 machines put to sleep and woken in between. No wrong result, no restart. 11 changes took longer than a second, the longest 5.1 s. An earlier run is how we found that our first door was not safe to take out.
 - **The host module's own test** puts a layer in and takes it out 162,281 times under threads that read and write. None lost a write, or saw anything but the old byte or the new.
+- **Own checks:** git's SHA-1 was right on over 11 million random blocks and four published collisions, `inflate_fast` on 566,000 calls that wrote 1.35 GB, errors in the data among them. A SHA-1 that no longer sees attacks would pass every live call. It fails here.
 - **Outside of live calls,** a fuzzer ran Claude's two versions against zlib, with pages that cannot be read on both sides of the buffer: 2.3 and 4.5 million calls, all the same. It found nothing the judge had missed.
 
 **What this does not prove.** A judge that looks at real calls says nothing about a call that never came. It is evidence, not a proof. That is why judging goes on after 100%, on fresh points of running machines, and why taking a version back takes seconds.
@@ -114,10 +160,13 @@ The whole table is [demo/results/table.md](demo/results/table.md). `demo/measure
 ## Limits
 
 - x86-64 only, and machines of at most 3 GiB.
-- The function must be exported by a shared library, begin with `endbr64`, be repeatable, and return an integer. No floating point.
-- All improvements of a library share the unused bytes at the end of its code: 1,894 in Ubuntu's libz. What was given out once keeps its place.
-- Few functions fit. Of 8,573 exported functions in libz, libc, libcrypto, libzstd and liblzma, 7,364 can have a door, 2,023 could be judged, and 147 are also long enough to be worth it. A program's own code has no exported functions at all.
-- The library's pages must be pinned in the parent (`mlock`), and Linux's compaction of pinned pages switched off. `demo/parent.sh` does both.
+- The function must begin with `endbr64`, or be called directly from within one page. It must do the same again when it is called again, and return an integer or nothing. No floating point.
+- All improvements of a file share the unused bytes at the end of its code: 1,920 in Ubuntu's libz. What was given out once keeps its place.
+- Few functions fit. Of 8,573 exported functions in libz, libc, libcrypto, libzstd and liblzma, 7,364 can have a door, 2,023 could be judged, and 147 are also long enough to be worth it. Internal ones come on top: we have not counted them.
+- A function without a name is known by its place, so its card is about one build of the file. Another build needs its own.
+- The files' pages must be pinned in the parent (`mlock`), and Linux's compaction of pinned pages switched off. `demo/work/common.py` and `demo/work/begin.sh` do both.
+- Nothing here is about the model itself: no GPU, no tokenizer. libcrypto, with its SHA-256, takes 0.1% of the agents' time and has fast code already.
+- Half of an agent's time and a third of the data family's goes to Python itself, spread over hundreds of functions. We have not touched it.
 - A machine that boots again from its disk leaves the family, and has the old function.
 - A program that writes to the library's file in place would write the door to its disk. Package managers write a new file instead.
 - Copies of a function that a compiler put into other functions stay as they are.
@@ -149,9 +198,10 @@ kinship/demo/vm/install.sh                        # virtax 0.1.23, pinned
 kinship/demo/vm/build.sh                          # our worker, vmm and module, about 5 minutes
 kinship/demo/vm/build.sh kinship kinship-twin
 kinship/demo/vm/swap.sh ours                      # puts them in place. swap.sh release goes back
-kinship/demo/family.sh 10                         # one parent, ten forks
-kinship/demo/preflight.sh                         # does the machines' Linux have all we need
-kinship/demo/demo.sh                              # the story in seven parts. --auto checks each part
+kinship/demo/family.sh 5 agent                    # one parent, five forks that work as coding agents do
+kinship/demo/family.sh 3 data                     # web pages to clean text
+kinship/demo/family.sh 1 rl                       # the image that rollouts are made of
+kinship/demo/demo.sh                              # the story in eight parts. --auto checks each part
 ```
 
 If `./setup` stops at `virtme-ng` with a hash that does not match, go on with `./setup --go-modules`: only virtax's own kernel tests need that package.
@@ -160,15 +210,20 @@ To have a model write the versions, run `demo/vm/brain.py` on your computer, wit
 
 ```bash
 K=~/virtax/kinship/demo/vm/k
+export KINSHIP_FAMILY=agent                       # or data, or rl
 $K top                                            # where the family spends its time
-$K cycle --rounds 2 --room 928 --with 'COMMAND'   # the whole loop, twice
+$K propose CARD --with 'COMMAND'                  # new versions, until one is right and faster
+$K rollout CARD TRY                               # to 5, 25 and 100% of the family, judged at each step
+$K spread at_374dc0-1                             # to every other family
 $K status                                         # what every machine has, read from its memory
-$K withdraw adler32_z-1                           # and back
+$K withdraw at_374dc0-1                           # and back
 # Goes on judging what is given out, on fresh calls, and takes it back at the first that differs:
 sudo systemd-run --unit kinship-watch --collect --property=Restart=on-failure --property=SuccessExitStatus=130 $K watch --every 10m
 ```
 
-The checks: `demo/family-check.sh` (every way to come to an improvement), `demo/load.sh 10` (ten minutes of giving and taking), `demo/measure.py OUT` (all numbers).
+The checks: `demo/family-check.sh` (every way to come to an improvement), `demo/load.sh 10` (ten minutes of giving and taking), `demo/measure_work.py OUT agent` (whole jobs), `demo/rollouts.py` (rollouts a minute).
+
+The checksum family is `family.sh 10`, without a second word. Its demo is `demo-checksums.sh`, its numbers come from `demo/measure.py OUT`, and `kinship cycle` improves both of its functions in one run with no hand on it: [what it said on the way](demo/results/cycle.jsonl).
 
 ## What existed before
 
@@ -185,4 +240,4 @@ New here: one change reaches a whole family of machines through memory they shar
 
 ## Licences
 
-`plan/`, `twin/`, `functions/` and `tool/guest/` are under Apache-2.0. The tool links virtax's core, so it is under the core's licence. `old.c` files have zlib's licence. Our changes to virtax keep the licence of the part they are in: GPL-2.0-only for the host module. [REUSE.toml](REUSE.toml) says it for each file.
+`plan/`, `twin/`, `functions/` and `tool/guest/` are under Apache-2.0. The tool links virtax's core, so it is under the core's licence. What comes from zlib keeps zlib's licence, and what comes from git's sha1dc the MIT licence: `old.c`, `check.c` and `reference/` beside each card. Our changes to virtax keep the licence of the part they are in: GPL-2.0-only for the host module. [REUSE.toml](REUSE.toml) says it for each file.
