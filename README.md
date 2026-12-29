@@ -33,7 +33,7 @@ The last line is a warning we took to heart. We began with the two checksums, in
 
 **A long session** (an agent at work for hours, a data job) gets the faster function in the middle of its work. No restart, no lost state. From the record to the last of 10 running machines it takes 0.15 s.
 
-**A short rollout** is over before anything could reach it. But it is born from the family's point, and has every improvement from birth. And `kinship spread ID` takes a version to every other family with the same build of the library: it is judged there anew, on that family's own calls, and a family where it fails, or gains nothing, is left out and told why. In our lab git's faster SHA-1 went from the agents to the RL family. The data family has no git, and was left out. `inflate_fast` went from the agents to the data family, and the RL family was left out: its calls are so short that nothing was gained.
+**A short rollout** is over before anything could reach it. But it is born from the family's point, and has every improvement from birth. And `kinship spread ID` takes a version to every other family with the same build of the library: it is judged there anew, on that family's own calls, and a family where it fails, or gains nothing, is left out and told why. In our lab git's faster SHA-1 and `inflate_fast` went from the agents to the RL family. `inflate_fast` went to the data family, too, which has no git and was left out there.
 
 ## What virtax makes possible
 
@@ -82,7 +82,9 @@ flowchart TB
 
 **Gate.** Before anything runs, the code is compiled and looked at instruction by instruction: no calls out, no system calls, no indirect jumps, no data that changes, no reads of thread memory, no processor feature the family lacks, and it must fit.
 
-**Delivery.** One JSON record says which layers belong above which parent, and which share of the machines gets them. The worker looks at its machines as soon as a record changes. A running machine is changed as it runs. A sleeping one gets the layers when its memory is made again. A new fork has them from birth. Which machines are in the first 5% follows from their id alone, so nothing has to be remembered.
+**Which processor.** The record says what the code needs, such as AVX2. The tool gives it to no family whose machines are not shown that, and the worker to no machine on a server that lacks it. One that comes to such a server is made without its door.
+
+**Delivery.** One JSON record says which layers belong above which parent, and which share of the machines gets them. The worker looks at its machines as soon as a record changes. A running machine is changed as it runs. A sleeping one gets the layers when its memory is made again. A new fork has them from birth. Which machines are in the first 5% follows from their id alone, so nothing has to be remembered. Before all machines get a version it was judged on 1,000 live calls at least. A withdrawal is a note in memory first, so that no door waits for a slow disk.
 
 ## What we changed in virtax
 
@@ -108,7 +110,7 @@ This repository is the rest, and lies in the folder `kinship/` of that branch.
 
 Measured on 29 and 30 December 2026 in a VM with 6 processors, on a laptop (Intel i5-12450H). Machines inside a VM are slower than on a server.
 
-**Whole jobs** ([work.json](demo/results/work.json)). The same tasks on the same machines, with the improvements given and taken by turns: with, without, without, with. Five rounds, 3 machines at once, processor time.
+**Whole jobs** ([work.json](demo/results/work.json)). The same tasks on the same machines, with the improvements given and taken by turns: with, without, without, with. Five rounds, 3 machines at once, processor time. For RL, 60 short rounds.
 
 | What | Before | After | More work, middle | Worst round | Best | Old against old |
 |---|---|---|---|---|---|---|
@@ -120,7 +122,7 @@ Measured on 29 and 30 December 2026 in a VM with 6 processors, on a laptop (Inte
 | **Data, whole job** (20 shards) | 4.82 s | 4.64 s | +5.0% | +0.4% | +9.6% | 1.4% |
 | **One RL rollout**, by the clock | 2.13 s | 2.05 s | +4.4% | -4.6% | +8.5% | 3.9% |
 
-The one weak result is RL. A rollout takes two seconds, and two equal readings differ by 3.9%. Rollouts a minute went from 61.5 to 64, with even more noise. We think the gain is real, since `git` is the same as in the agents' machines, but these numbers alone do not show it.
+A single rollout varies by more than the gain. So there are 1,440 of them, the same six in every turn, and the result is a range: the mean gain is @RL@% and lies between @RLLOW@ and @RLHIGH@% with 95% certainty. The old code against itself gives a range that includes zero.
 
 `demo/measure_work.py` makes these numbers. We did not change the workloads after we saw them.
 
@@ -150,7 +152,8 @@ This picture is that same checksum loop. It shows the delivery, and not what a r
 - **Wrong versions are caught.** Three were made by hand. Judged 10 times each on 300 calls, `wrong-late` and `wrong-tail` fell within 8 calls, every time. `wrong-final` is wrong in about 1 call of 100, and is the reason to go on judging: 9 of 10 judgements caught it, at about the 100th call, and **one did not**.
 - **One was given out on purpose.** We forced `wrong-final` past the judge to every machine. `watch` found it in its first round and took it back by itself. A rollout of another wrong one stopped at its first machine.
 - **Every way to come to an improvement was tried:** running, asleep, a new fork of the old point, a fork of an improved fork, after a restart of the worker, and the withdrawal in each case.
-- **Load test,** on the checksum family: 30 minutes, 5 machines at work, the two improvements given and taken 8,342 times, 59 machines put to sleep and woken in between. No wrong result, no restart. 11 changes took longer than a second, the longest 5.1 s. An earlier run is how we found that our first door was not safe to take out.
+- **Load tests.** 30 minutes on each family, with machines put to sleep and woken in between: the agents' improvements given and taken 3,360 times, the data family's 7,047 times, the checksums' 8,342 times. No wrong result, no restart, and no door open for longer than 3.4 s after it was withdrawn.
+- **What these tests found, and we fixed:** a door that was not safe to take out (one crash after 974 removals), a withdrawal that waited a minute when the storage pool was full, one that waited 37 s for a slow disk, and the worst: our own tool, which mends machines that have their own copy of a page, once took a machine for such a one, wrote into it, and so hid later improvements from it.
 - **The host module's own test** puts a layer in and takes it out 162,281 times under threads that read and write. None lost a write, or saw anything but the old byte or the new.
 - **Own checks:** git's SHA-1 was right on over 11 million random blocks and four published collisions, `inflate_fast` on 566,000 calls that wrote 1.35 GB, errors in the data among them. A SHA-1 that no longer sees attacks would pass every live call. It fails here.
 - **Outside of live calls,** a fuzzer ran Claude's two versions against zlib, with pages that cannot be read on both sides of the buffer: 2.3 and 4.5 million calls, all the same. It found nothing the judge had missed.
@@ -161,7 +164,7 @@ This picture is that same checksum loop. It shows the delivery, and not what a r
 
 - x86-64 only, and machines of at most 3 GiB.
 - The function must begin with `endbr64`, or be called directly from within one page. It must do the same again when it is called again, and return an integer or nothing. No floating point.
-- All improvements of a file share the unused bytes at the end of its code: 1,920 in Ubuntu's libz. What was given out once keeps its place.
+- All improvements of a file share the unused bytes at the end of its code: 1,920 in Ubuntu's libz, 2,943 in git, and about 2,100 in the middle of the 1,484 libraries we looked at. What was given out once keeps its place. New code cannot go anywhere larger. It must be memory that every program with this library has already, that may be executed, and that a jump of 2 GB reaches: that is the library's own code, and nothing else. The body of the replaced function would be larger, but a thread may be asleep in the middle of it.
 - Few functions fit. Of 8,573 exported functions in libz, libc, libcrypto, libzstd and liblzma, 7,364 can have a door, 2,023 could be judged, and 147 are also long enough to be worth it. Internal ones come on top: we have not counted them.
 - A function without a name is known by its place, so its card is about one build of the file. Another build needs its own.
 - The files' pages must be pinned in the parent (`mlock`), and Linux's compaction of pinned pages switched off. `demo/work/common.py` and `demo/work/begin.sh` do both.
@@ -171,8 +174,7 @@ This picture is that same checksum loop. It shows the delivery, and not what a r
 - A program that writes to the library's file in place would write the door to its disk. Package managers write a new file instead.
 - Copies of a function that a compiler put into other functions stay as they are.
 - A twin has one processor. Mistakes that need two processors at the same data are not seen.
-- The new code may use what the family's processors have. A machine that moves to a server with an older processor must not take it along: nothing checks that yet.
-- Where a disk is so slow that the worker's own writes stall, a withdrawal waits for them: 12 s at worst in our lab, 0.1 s as a rule.
+- A withdrawal takes 0.1 to 0.2 s as a rule, and 3.4 s at worst in our load tests, when a machine was just falling asleep.
 - Records are files on one server. `demo/share-records.sh` copies them to a second one, which we have not tried.
 
 The tool only reads family machines. It changes them through records that the worker carries out, and through `Mend`, for a machine with its own copy of the page, which compares every old byte first. `demo/check-rule-10.sh` checks this in the source.
