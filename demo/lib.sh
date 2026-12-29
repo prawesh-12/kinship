@@ -77,14 +77,18 @@ expect() {
     fail "$2 has $1 as '$found', not as '$3'"
 }
 
-# layers_once ID MACHINE: both layers are in the machine's chain once, right above each other.
+# layers_once ID MACHINE: within 5 seconds, both layers are in the machine's chain once, the door above the code. The
+# chain is what the worker's file says, which it writes a moment after the memory has changed.
 layers_once() {
-    local chain
-    chain="$("$K" machines --json | jq -c --arg machine "$2" '.[] | select(.id == $machine) | .chain')"
-    jq -e --arg code "kin-$1.code" --arg door "kin-$1.door" '
-        ([.[] | select(. == $code)] | length) == 1 and ([.[] | select(. == $door)] | length) == 1
-          and index($door) > index($code)' <<< "$chain" > /dev/null \
-        || fail "$2 does not have the two layers of $1 once, the door above the code: $chain"
+    local chain _
+    for _ in $(seq 10); do
+        chain="$("$K" machines --json | jq -c --arg machine "$2" '.[] | select(.id == $machine) | .chain')"
+        jq -e --arg code "kin-$1.code" --arg door "kin-$1.door" '
+            ([.[] | select(. == $code)] | length) == 1 and ([.[] | select(. == $door)] | length) == 1
+              and index($door) > index($code)' <<< "$chain" > /dev/null && return
+        sleep 0.5
+    done
+    fail "$2 does not have the two layers of $1 once, the door above the code: $chain"
 }
 
 right() {
