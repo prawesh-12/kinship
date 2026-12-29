@@ -18,6 +18,11 @@ FORK_COUNT="${1:-20}"
 MEMORY="${MEMORY:-512M}"
 OUTPUT_FILE="$HOME/family.json"
 
+if [ -f "$OUTPUT_FILE" ]; then
+    echo "There is a family already: family-remove.sh takes it away." >&2
+    exit 1
+fi
+
 # Reuse or create the "family" network.
 net_id="$(vx network list --json | jq -r '[.. | objects | select(.name? == "family") | .id][0] // empty')"
 if [ -z "$net_id" ]; then
