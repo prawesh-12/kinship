@@ -31,7 +31,8 @@ def vx(*words, check=True):
 
 
 def rollout(number):
-    """One rollout. Gives the seconds it took to make the machine, for the task, and to remove the machine."""
+    """One rollout. Gives the seconds it took to make the machine, for the task, to remove the machine, and the processor
+    seconds of the task."""
     name = f"rollout-{os.getpid()}-{number}"
     began = time.monotonic()
     disk = json.loads(vx("disk", "copy", FAMILY["frozen"], "--name", name, "--json"))["id"]
@@ -40,14 +41,22 @@ def rollout(number):
                             "--net", f"eth0={FAMILY['net']}", "--egress", "eth0=none", "--wait", "--json"))["id"]
     made = time.monotonic()
     try:
-        said = vx("machine", "exec", machine, "--", "python3", "/work/rl.py", "rollout", str(number))
+        said = vx("machine", "exec", machine, "--", "bash", "-c",
+                  f"TIMEFORMAT='%U %S'; {{ time python3 /work/rl.py rollout {number}; }} 2>&1")
     finally:
         done = time.monotonic()
         vx("machine", "stop", machine, "--force", "--wait", check=False)
         vx("machine", "remove", machine, "--disks", "all", check=False)
     if "right" not in said:
         raise RuntimeError(f"rollout {number}: {said.strip()}")
-    return made - began, done - made, time.monotonic() - done
+    processor = sum(map(float, said.split()[-2:]))
+    return made - began, done - made, time.monotonic() - done, processor
+
+
+def these(numbers, at_once):
+    """These rollouts, and what each took."""
+    with concurrent.futures.ThreadPoolExecutor(at_once) as pool:
+        return list(pool.map(rollout, numbers))
 
 
 def rollouts(seconds, at_once):
@@ -66,7 +75,7 @@ def rollouts(seconds, at_once):
     with concurrent.futures.ThreadPoolExecutor(at_once) as pool:
         for one in [pool.submit(go_on) for _ in range(at_once)]:
             one.result()
-    made, task, gone = (round(statistics.median(part), 3) for part in zip(*took))
+    made, task, gone, _ = (round(statistics.median(part), 3) for part in zip(*took))
     return {"rollouts": len(took), "a_minute": round(len(took) * 60 / seconds, 1), "wrong": 0, "made_s": made, "task_s": task, "removed_s": gone}
 
 

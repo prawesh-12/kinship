@@ -104,9 +104,13 @@ def jobs(results, path):
     """One line for each kind of work: the middle gain, and from the worst round to the best."""
     names = {"agent": "AI agents", "data": "Data preparation", "rl": "RL rollouts"}
     kinds = {"clone": "git clone, checkout, fsck", "test": "clone and run the tests", "unpack": "unpack archives", "install": "pip install",
-             "whole job": "whole job", "seconds of the task": "one rollout"}
+             "whole job": "whole job", "one rollout": "one rollout"}
     rows = [(names[work], kinds[kind], found) for work in names if work in results for kind in ("whole job", *kinds)
             if (found := results[work]["kinds"].get(kind))]
+    for _, _, found in rows:
+        # RL has many rounds, and a range for the mean in place of the worst and the best round.
+        found.setdefault("worst_percent", found.get("low_percent"))
+        found.setdefault("best_percent", found.get("high_percent"))
     # The data family has one kind of task, which is its whole job.
     rows = list(dict.fromkeys((work, kind, json.dumps(found)) for work, kind, found in rows))
     rows = [(work, kind, json.loads(found)) for work, kind, found in rows]
@@ -120,7 +124,7 @@ def jobs(results, path):
 
     parts = [f'<rect width="{WIDTH}" height="{tall}" fill="{SURFACE}"/>',
              text(24, 34, "How much more work the same processor does", 20, INK, weight="600"),
-             text(24, 58, "In percent. A dot is the middle of all rounds and machines, a line goes from the worst to the best.")]
+             text(24, 58, "In percent. A dot is the middle, a line goes from the worst round to the best. For RL: the mean, and its 95% range.")]
     for tick in range(int(low), int(high) + 1, 5):
         parts.append(f'<line x1="{x(tick):.1f}" x2="{x(tick):.1f}" y1="{top - 16}" y2="{tall - 40}" stroke="{QUIET if tick == 0 else GRID}"/>')
         parts.append(text(x(tick), tall - 18, f"{tick}%", 14, anchor="middle"))
