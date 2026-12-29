@@ -1,6 +1,6 @@
 #!/bin/bash
 # Give and take improvements again and again while every fork works, and put a fork to sleep and wake it now and then.
-# Fails when a change takes longer than 10 s, a result is wrong, a count goes back, or a machine started again.
+# Fails when a change takes longer than 30 s (a stalled disk holds up the worker), a result is wrong, a count goes back, or a machine started again.
 #
 # Usage:
 #   load.sh [minutes] [improvement ...]    (default: 1 minute, every improvement that is given out)
@@ -30,7 +30,7 @@ for id in "${awake[@]}"; do
 done
 for id in "${ids[@]}"; do share[$id]=100; done
 
-changes=0 sleeps=0 longest=0
+changes=0 sleeps=0 longest=0 slow=0
 asleep="" slept_at=$SECONDS
 until=$((SECONDS + MINUTES * 60))
 echo "load.sh: $MINUTES min, ${#awake[@]} forks, ${ids[*]}"
@@ -40,8 +40,9 @@ while [ $SECONDS -lt $until ]; do
     began=$(date +%s%N)
     "$K" share "$id" "${share[$id]}" > /dev/null || fail "share $id ${share[$id]}"
     took=$((($(date +%s%N) - began) / 1000000))
-    [ $took -le 10000 ] || fail "share $id ${share[$id]} took $took ms"
+    [ $took -le 30000 ] || fail "share $id ${share[$id]} took $took ms"
     longest=$((took > longest ? took : longest))
+    slow=$((slow + (took > 1000)))
     changes=$((changes + 1))
     "$K" status --json | jq -e 'all(.[]; .adds_up and (.counts | .waiting + .going_out + .own_copy + .not_known == 0))' > /dev/null \
         || fail "after share $id ${share[$id]}: $("$K" status)"
@@ -51,7 +52,8 @@ while [ $SECONDS -lt $until ]; do
         wake "$asleep"
         sleeps=$((sleeps + 1))
         asleep=""
-    elif [ $((SECONDS - slept_at)) -ge 10 ]; then
+    # Not more often: each sleep keeps some 300 MB in the pool, and a full pool stops every machine.
+    elif [ $((SECONDS - slept_at)) -ge 30 ]; then
         asleep="${awake[RANDOM % ${#awake[@]}]}"
         sleep_now "$asleep"
         slept_at=$SECONDS
@@ -66,4 +68,4 @@ for id in "${awake[@]}"; do
     [ "$(boot "$id")" = "${boots[$id]}" ] || fail "$id started again"
     [ "$(number "$id" total)" -gt "${totals[$id]}" ] || fail "$id: its total did not grow"
 done
-echo "load.sh: PASS. $changes changes of ${#awake[@]} machines, $sleeps sleeps, longest change $longest ms, no wrong result, no restart"
+echo "load.sh: PASS. $changes changes of ${#awake[@]} machines, $sleeps sleeps, $slow changes over 1 s, the longest $longest ms, no wrong result, no restart"

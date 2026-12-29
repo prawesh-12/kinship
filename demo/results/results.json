@@ -1572,25 +1572,25 @@
     }
   },
   "memory": {
-    "shared_kib": 0,
-    "written_into_each_kib": 0,
+    "shared_kib": 20,
+    "written_into_each_kib": 200,
     "machines": 10
   },
   "control": {
-    "verdicts": 26,
-    "calls": 7340,
+    "verdicts": 63,
+    "calls": 17660,
     "old_against_old_different": 0
   },
   "stop": {
     "middle_ms": {
-      "middle": 44.163,
-      "worst": 50.801,
-      "runs": 25
+      "middle": 45.152,
+      "worst": 52.658,
+      "runs": 59
     },
     "longest_ms": {
-      "middle": 238.651,
+      "middle": 248.602,
       "worst": 395.262,
-      "runs": 25
+      "runs": 59
     }
   },
   "observer": {
@@ -1606,6 +1606,10 @@
     }
   },
   "tries": {
+    "adler32_z by recorded": {
+      "accepted": 3,
+      "refused": 9
+    },
     "adler32_z by claude-opus-5-6": {
       "accepted": 3,
       "refused": 9
@@ -1624,8 +1628,8 @@
     }
   },
   "watch": {
-    "rounds": 4,
-    "calls": 900,
+    "rounds": 13,
+    "calls": 2400,
     "withdrawn": 1
   },
   "scout": {

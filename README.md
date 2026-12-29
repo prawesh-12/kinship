@@ -8,7 +8,7 @@
 
 Machines forked from one parent run the same code from the same shared memory. Kinship watches where such a family spends its time, and picks the hottest library function. It asks a model, or anyone, for a faster version in C. It does not trust the answer: each version runs beside the original, on real calls, in copies of a live machine. A version that behaves the same goes into the shared memory, first for one machine, then for all.
 
-In our lab the family unzips data all day. `kinship cycle` found `adler32_z` in zlib, had Claude write a new one, and gave it to every machine. Then it looked again, found `crc32_z`, and did the same. Nobody touched it. Afterwards each machine unzipped 6.1 GB/s in place of 2.4. [What it said on the way](demo/results/cycle.jsonl).
+In our lab the family unzips data all day. `kinship cycle` found `adler32_z` in zlib, had Claude write a new one, and gave it to every machine. Then it looked again, found `crc32_z`, and did the same, in one run with no hand on it. Afterwards each machine unzipped 6.1 GB/s in place of 2.4. [What it said on the way](demo/results/cycle.jsonl).
 
 ## Why only virtax can do this
 
@@ -56,7 +56,7 @@ That first instruction has four bytes, too few for a long jump. So it jumps to t
 
 ## What we changed in virtax
 
-The branch has v0.1.23 merged, and these changes on top of it: about 1,750 lines, a third of them tests.
+The branch has v0.1.23 merged, and these changes on top of it: about 1,900 lines, two fifths of them tests.
 
 | Part | Files | What |
 |---|---|---|
@@ -87,11 +87,11 @@ Measured on 29 December 2026 in a VM with 6 processors, on a laptop (Intel i5-12
 | Both functions back again | 0.41 s, at worst 0.46 s |
 | The other way: 10 new forks of a new point | 0.85 s, at worst 0.96 s, and the old ones' work is lost |
 | Longest pause a program saw in 25 s | 16 ms with 177 changes, 1.9 ms without any |
-| What `top` costs while it runs, at 100 samples a second | 3% at most, no more than two readings differ anyway |
+| What `top` costs while it runs, at 100 samples a second | under 4%, about what two readings differ by anyway |
 | Making a scout, stopping it once, and removing it | 0.37 s |
 | How long a scout stands still for one judged call | 44 ms |
 
-In memory it costs next to nothing, but that would be little either way: 20 KB for both functions together, not for each machine.
+It costs 20 KB of memory for both functions together, not for each machine. That saves little: the gain is time, and that nothing restarts.
 
 The lines in the picture sometimes step down by a third. We think that is the laptop, whose processors are not all equally fast.
 
@@ -101,11 +101,11 @@ The whole table is [demo/results/table.md](demo/results/table.md). `demo/measure
 
 ## How do we know it is right?
 
-- **Old against old: 0 of @@CONTROL@@ calls differed.** Each judged call runs the original twice.
+- **Old against old: 0 of 17,660 calls differed.** Each judged call runs the original twice.
 - **Wrong versions are caught.** Three were made by hand. Judged 10 times each on 300 calls, `wrong-late` and `wrong-tail` fell within 8 calls, every time. `wrong-final` is wrong in about 1 call of 100, and is the reason to go on judging: 9 of 10 judgements caught it, at about the 100th call, and **one did not**.
 - **One was given out on purpose.** We forced `wrong-final` past the judge to every machine. `watch` found it in its first round and took it back by itself. A rollout of another wrong one stopped at its first machine.
 - **Every way to come to an improvement was tried:** running, asleep, a new fork of the old point, a fork of an improved fork, after a restart of the worker, and the withdrawal in each case.
-- **Load test:** ten minutes, 5 machines at work, the two improvements given and taken 2,979 times, 56 machines put to sleep and woken in between. No wrong result, no restart. An earlier run is how we found that our first door was not safe to take out.
+- **Load test:** 30 minutes, 5 machines at work, the two improvements given and taken 8,342 times, 59 machines put to sleep and woken in between. No wrong result, no restart. 11 changes took longer than a second, the longest 5.1 s. An earlier run is how we found that our first door was not safe to take out.
 - **The host module's own test** puts a layer in and takes it out 162,281 times under threads that read and write. None lost a write, or saw anything but the old byte or the new.
 - **Outside of live calls,** a fuzzer ran Claude's two versions against zlib, with pages that cannot be read on both sides of the buffer: 2.3 and 4.5 million calls, all the same. It found nothing the judge had missed.
 
@@ -123,6 +123,7 @@ The whole table is [demo/results/table.md](demo/results/table.md). `demo/measure
 - Copies of a function that a compiler put into other functions stay as they are.
 - A twin has one processor. Mistakes that need two processors at the same data are not seen.
 - The new code may use what the family's processors have. A machine that moves to a server with an older processor must not take it along: nothing checks that yet.
+- Where a disk is so slow that the worker's own writes stall, a withdrawal waits for them: 12 s at worst in our lab, 0.1 s as a rule.
 - Records are files on one server. `demo/share-records.sh` copies them to a second one, which we have not tried.
 
 The tool only reads family machines. It changes them through records that the worker carries out, and through `Mend`, for a machine with its own copy of the page, which compares every old byte first. `demo/check-rule-10.sh` checks this in the source.
