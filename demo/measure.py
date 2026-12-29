@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""Measure what Kinship does in the lab. Each part adds its numbers to OUT/results.json, and OUT/table.md is written anew.
+
+Usage:
+  measure.py OUT [part ...]      all parts but judge when none is named
+
+judge needs a family that has nothing improved yet, since wrong versions are judged and need room. All other parts need
+adler32_z and crc32_z given out at share 100.
+"""
+
+import concurrent.futures
+import json
+import os
+import pathlib
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+DEMO = pathlib.Path(__file__).resolve().parent
+FUNCTIONS = DEMO.parent / "functions/libz.so.1"
+FAMILY = json.loads((pathlib.Path.home() / "family.json").read_text())
+FORKS = FAMILY["forks"]
+for line in subprocess.check_output(["bash", "-c", ". ~/env; env -0"]).split(b"\0"):
+    name, _, value = line.decode().partition("=")
+    if name.startswith("VIRTAX_") or name == "PATH":
+        os.environ[name] = value
+
+
+def run(*words, ok=(0,), text=None):
+    done = subprocess.run([str(one) for one in words], capture_output=True, text=True, input=text)
+    if done.returncode not in ok:
+        raise SystemExit(f"{words}: exit {done.returncode}: {done.stderr}")
+    return done.stdout
+
+
+def vx(*words, **more):
+    return run("vx", *words, **more)
+
+
+def kinship(*words, **more):
+    return json.loads(run(DEMO / "vm/k", "--json", *words, **more) or "null")
+
+
+def lib(call):
+    return run("bash", "-c", f'. "{DEMO}/lib.sh"; {call}').split()
+
+
+def middle(all_of_them):
+    return {"middle": round(statistics.median(all_of_them), 3), "worst": round(max(all_of_them), 3), "runs": len(all_of_them)}
+
+
+def status():
+    return kinship("status")
+
+
+def newest(function):
+    """The improvement of this function that is given out."""
+    found = [one for one in status() if one["share"] > 0 and one["id"].startswith(function + "-") and not one["counts"]["has_other"]]
+    if not found:
+        raise SystemExit(f"no improvement of {function} is given out")
+    return found[-1]["id"]
+
+
+def progress(machine):
+    words = vx("machine", "exec", machine, "--", "cat", "/progress").split()
+    return {key: int(value) for key, value in (word.split("=") for word in words)}
+
+
+def rates(machines, times=10):
+    """The middle of `times` readings of each of these machines."""
+    seen = {"adler": [], "crc": [], "unpack": []}
+    for _ in range(times):
+        for machine in machines:
+            now = progress(machine)
+            for key, all_of_them in seen.items():
+                all_of_them.append(now[key])
+        time.sleep(1)
+    return {key: round(statistics.median(all_of_them)) for key, all_of_them in seen.items()}
+
+
+def lower():
+    """The improvement the other one rests on: to withdraw it is to withdraw both."""
+    records = status()
+    ids = [newest("adler32_z"), newest("crc32_z")]
+    rests = {one["id"]: one["rests_on"] for one in records}
+    return ids if ids[0] in rests[ids[1]] else ids[::-1]
+
+
+def delivery():
+    found = {}
+    first, second = lower()
+    for count in (n for n in (5, 10, 20) if n <= len(FORKS)):
+        lib(f"only {count}")
+        took, back = [], []
+        for _ in range(5):
+            began = time.monotonic()
+            kinship("share", first, 0)
+            back.append(time.monotonic() - began)
+            took.append(kinship("share", first, 100)["seconds"])
+        found[count] = {"given_s": middle(took), "taken_s": middle(back)}
+    kinship("share", second, 100)
+    return found
+
+
+def restart():
+    """The other way: a new point of a machine that has the faster library, and new forks of it."""
+    lib("only 1")
+    found = {}
+    for count in (n for n in (5, 10) if n <= len(FORKS)):
+        took = []
+        for turn in range(5):
+            began = time.monotonic()
+            point = json.loads(vx("machine", "capture", FORKS[0], "--name", f"measure-{os.getpid()}-{count}-{turn}", "--json"))["id"]
+            vx("point", "wait", point)
+            disk = lib(f"frozen_disk {point}")[0]
+            with concurrent.futures.ThreadPoolExecutor(5) as pool:
+                names = [f"measure-{os.getpid()}-{count}-{turn}-{n}" for n in range(count)]
+                forks = list(pool.map(lambda name: lib(f"fork_of {point} {disk} {name}")[0], names))
+                took.append(time.monotonic() - began)
+                list(pool.map(lambda fork: lib(f"remove {fork} || true"), forks))
+            vx("point", "remove", point)
+        found[count] = {"made_s": middle(took)}
+    return found
+
+
+def insert():
+    """From the worker's log: the time between the code's layer and the door's, one insert with its bookkeeping."""
+    log = run("sudo", "journalctl", "-u", "virtax-worker", "--no-pager", "-o", "json", "-g", "changed as it runs")
+    code, took = {}, []
+    for line in log.splitlines():
+        entry = json.loads(line)
+        text, at = entry["MESSAGE"], int(entry["__REALTIME_TIMESTAMP"])
+        if "Insert" not in text:
+            continue
+        machine = text.split("id=")[1].split()[0]
+        if '.code"' in text.split("above")[0]:
+            code[machine] = at
+        elif machine in code:
+            took.append((at - code.pop(machine)) / 1000)
+    return {"insert_ms": middle(took)}
+
+
+def pause():
+    """The longest time a program in the machine is kept from running, with and without improvements coming and going."""
+    machines = FORKS[:5]
+    lib("only 5")
+    first, second = lower()
+    for machine in machines:
+        vx("machine", "fs", "write", machine, "/tmp/gap.py", text=(DEMO / "gap.py").read_text())
+    found = {}
+    for kind in ("without", "with"):
+        with concurrent.futures.ThreadPoolExecutor(5) as pool:
+            asked = [pool.submit(vx, "machine", "exec", machine, "--", "python3", "/tmp/gap.py", "25") for machine in machines]
+            changes = 0
+            while kind == "with" and not all(one.done() for one in asked):
+                kinship("share", first, 0)
+                kinship("share", first, 100)
+                kinship("share", second, 100)
+                changes += 3
+            seen = [json.loads(one.result()) for one in asked]
+        found[kind] = {
+            "middle_ms": round(statistics.median(one["middle"] for one in seen), 3),
+            "longest_ms": middle([one["largest"][0] for one in seen]),
+            "changes": changes,
+        }
+    return found
+
+
+def speed():
+    lib("only 5")
+    first, second = lower()
+    after = rates(FORKS[:5])
+    kinship("share", first, 0)
+    time.sleep(3)
+    before = rates(FORKS[:5])
+    kinship("share", first, 100)
+    kinship("share", second, 100)
+    return {"before": before, "after": after}
+
+
+def memory():
+    records = [json.loads(run("sudo", "cat", path)) for path in run("sudo", "find", "/var/lib/virtax/worker/kinship", "-name", "*.json").split()]
+    pages = sum(len({(edit["layer"], edit["page"]) for edit in one["edits"]}) for one in records if one["share"] > 0)
+    return {"shared_kib": pages * 4, "written_into_each_kib": pages * 4 * len(FORKS), "machines": len(FORKS)}
+
+
+def judge():
+    """How many live calls until each wrong version is caught, each time on another moment of the family's work."""
+    lib("only 5")
+    found = {}
+    with tempfile.TemporaryDirectory() as made:
+        for function in ("adler32_z", "crc32_z"):
+            card = FUNCTIONS / function / "card.json"
+            wrong = sorted((FUNCTIONS / function / "versions").glob("wrong-*.c"))
+            for source in wrong:
+                # Ours, so that what root writes there can be deleted.
+                (pathlib.Path(made) / source.stem).mkdir()
+                kinship("gate", card, source, "-o", pathlib.Path(made) / source.stem)
+            bins = [pathlib.Path(made) / source.stem / "new.bin" for source in wrong]
+            first = {source.stem: [] for source in wrong}
+            for turn in range(3):
+                verdicts = kinship("judge", card, *bins, "--from", FORKS[turn % 5], "--calls", 300, ok=(0, 1))
+                for source, verdict in zip(wrong, verdicts):
+                    issues = verdict["different"] + verdict["not_finished"]
+                    first[source.stem].append(min((one["call"] for one in issues), default=None))
+            for name, calls in first.items():
+                caught = [one for one in calls if one is not None]
+                found[f"{function} {name}"] = {"first_wrong_call": middle(caught) if caught else None, "missed": calls.count(None)}
+    return found
+
+
+def verdicts():
+    paths = run("sudo", "find", "/var/lib/kinship", "-name", "verdict*.json").split()
+    return [json.loads(run("sudo", "cat", path)) for path in paths]
+
+
+def control():
+    every = verdicts()
+    return {"verdicts": len(every), "calls": sum(one["judged"] for one in every),
+            "old_against_old_different": sum(one["old_against_old_different"] for one in every)}
+
+
+def stop():
+    every = [one for one in verdicts() if one["judged"] >= 100]
+    return {"middle_ms": middle([one["median_stop_ms"] for one in every]), "longest_ms": middle([one["max_stop_ms"] for one in every])}
+
+
+def observer():
+    lib("only 5")
+    without = rates(FORKS[:5])
+    sampling = subprocess.Popen([DEMO / "vm/k", "top", "--seconds", "20"], stdout=subprocess.DEVNULL)
+    time.sleep(1)
+    with_it = rates(FORKS[:5])
+    sampling.wait()
+    return {"without": without, "with": with_it}
+
+
+def tries():
+    found = {}
+    for path in run("sudo", "find", "/var/lib/kinship/tries", "-name", "reason.txt").split():
+        folder = pathlib.Path(path).parent
+        author = run("sudo", "cat", folder / "author.txt", ok=(0, 1)).strip()
+        kept = found.setdefault(f"{folder.parent.name} by {author}", {"accepted": 0, "refused": 0})
+        kept["accepted" if run("sudo", "cat", path).startswith("accepted") else "refused"] += 1
+    return found
+
+
+def watch():
+    lines = run("sudo", "find", "/var/lib/kinship", "-name", "log.txt", "-exec", "cat", "{}", "+").splitlines()
+    mine = [one for one in map(json.loads, lines) if one["by"] == "watch"]
+    return {"rounds": len(mine), "calls": sum(one.get("calls", 0) for one in mine), "withdrawn": sum(one["what"] == "withdrawn" for one in mine)}
+
+
+def scout():
+    lib("only 3")
+    card = FUNCTIONS / "adler32_z/card.json"
+    found = {}
+    for kind, origin in (("of_the_point", []), ("of_a_running_relative", ["--from", FORKS[0]])):
+        took = []
+        for _ in range(5):
+            began = time.monotonic()
+            kinship("capture", card, "--calls", 1, "--check", *origin)
+            took.append(time.monotonic() - began)
+        found[kind + "_s"] = middle(took)
+    vx("machine", "fs", "write", FORKS[0], "/tmp/gap.py", text=(DEMO / "gap.py").read_text())
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        asked = pool.submit(vx, "machine", "exec", FORKS[0], "--", "python3", "/tmp/gap.py", "20")
+        time.sleep(2)
+        kinship("capture", card, "--calls", 1, "--check", "--from", FORKS[0])
+        found["relative_stood_still_ms"] = json.loads(asked.result())["largest"][0]
+    return found
+
+
+def timeline():
+    """What each running fork unzips, second by second, while the improvements reach one fork, then all."""
+    lib("only 5")
+    machines = FORKS[:5]
+    first, second = lower()
+    kinship("share", first, 0)
+    time.sleep(3)
+    began, points, marks = time.monotonic(), [], []
+
+    def look(until):
+        while time.monotonic() - began < until:
+            at = round(time.monotonic() - began, 1)
+            with concurrent.futures.ThreadPoolExecutor(5) as pool:
+                for machine, now in zip(machines, pool.map(progress, machines)):
+                    points.append([at, machines.index(machine) + 1, now["unpack"], now["total"], now["wrong"]])
+            time.sleep(1)
+
+    look(12)
+    few = next(share for share in range(1, 100) if kinship("share", first, share)["has_it"] > 0)
+    kinship("share", second, few)
+    marks.append([round(time.monotonic() - began, 1), "some forks get it"])
+    look(marks[-1][0] + 14)
+    marks.append([round(time.monotonic() - began, 1), "all forks get it"])
+    kinship("share", first, 100)
+    kinship("share", second, 100)
+    look(marks[-1][0] + 16)
+    return {"points": points, "marks": marks}
+
+
+PARTS = {one.__name__: one for one in (delivery, restart, timeline, insert, pause, speed, memory, judge, control, stop, observer, tries, watch, scout)}
+
+
+def rows(name, value, before=""):
+    """One line of the table for each number, however deep it lies."""
+    if isinstance(value, dict) and "runs" in value:
+        yield f"| {name} | {before} | {value['middle']} | {value['worst']} | {value['runs']} |"
+    elif isinstance(value, dict):
+        for key, inner in value.items():
+            yield from rows(name, inner, f"{before} {key}".strip().replace("_", " "))
+    else:
+        yield f"| {name} | {before} | {value} | | |"
+
+
+def main():
+    if len(sys.argv) < 2 or any(part not in PARTS for part in sys.argv[2:]):
+        raise SystemExit(f"{__doc__}\nparts: {' '.join(PARTS)}")
+    out = pathlib.Path(sys.argv[1])
+    out.mkdir(parents=True, exist_ok=True)
+    kept = out / "results.json"
+    results = json.loads(kept.read_text()) if kept.exists() else {}
+    for part in sys.argv[2:] or [one for one in PARTS if one != "judge"]:
+        began = time.monotonic()
+        results[part] = PARTS[part]()
+        results["made_on"] = {
+            "processor": next(line.split(":")[1].strip() for line in open("/proc/cpuinfo") if line.startswith("model name")),
+            "processors": os.cpu_count(), "linux": os.uname().release, "forks": len(FORKS), "date": time.strftime("%Y-%m-%d"),
+        }
+        kept.write_text(json.dumps(results, indent=2) + "\n")
+        print(f"{part}: {time.monotonic() - began:.0f} s  {json.dumps(results[part])[:600]}", flush=True)
+    made_on = results["made_on"]
+    text = [
+        "# What was measured", "",
+        f"{made_on['processor']}, {made_on['processors']} processors, Linux {made_on['linux']}, {made_on['forks']} forks, {made_on['date']}.",
+        "All of it ran in a VM inside a laptop. Machines inside a VM are slower than on a server.", "",
+        "| Part | What | Middle or value | Worst | Runs |", "|---|---|---|---|---|",
+        *(line for part in PARTS if part in results and part != "timeline" for line in rows(part, results[part])),
+    ]
+    (out / "table.md").write_text("\n".join(text) + "\n")
+
+
+if __name__ == "__main__":
+    main()

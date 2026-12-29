@@ -76,7 +76,13 @@ impl Before {
         }
         if let Some(check) = check {
             for machine in has {
-                if let Err(why) = vx::inside_within(machine, 10, &["sh", "-c", check]) {
+                let ask = || vx::inside_within(machine, 10, &["sh", "-c", check]);
+                // A busy computer may answer late once. What is wrong stays wrong.
+                let answer = ask().or_else(|_| {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    ask()
+                });
+                if let Err(why) = answer {
                     bad.push(format!("{machine}: the check failed: {why:#}"));
                 }
             }

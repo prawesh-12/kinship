@@ -1,4 +1,4 @@
-/* zlib license: (C) 1995-2024 Mark Adler (reference crc32_z from zlib 1.3.1, table omitted). */
+/* After crc32_z of zlib 1.3.1, (C) 1995-2024 Mark Adler, zlib licence. Shortened, the same behaviour, without its tables. */
 #include <stddef.h>
 #include <stdint.h>
 

@@ -1,0 +1,21 @@
+version = 1
+SPDX-PackageName = "Kinship"
+
+# When more than one entry matches a file, the last one wins.
+
+# The tool links virtax's core, so it is under the core's licence. So are the scripts of the lab.
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2026 the Kinship authors"
+SPDX-License-Identifier = "PolyForm-Noncommercial-1.0.0 AND LicenseRef-Virtax-Small-Company-Exception"
+
+# These link to nothing of virtax.
+[[annotations]]
+path = ["plan/**", "twin/**", "functions/**", "tool/guest/**", "tool/tests/fuzz/**", "README.md"]
+SPDX-FileCopyrightText = "2026 the Kinship authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "functions/libz.so.1/*/old.c"
+SPDX-FileCopyrightText = ["1995-2024 Mark Adler", "2026 the Kinship authors"]
+SPDX-License-Identifier = "Zlib"

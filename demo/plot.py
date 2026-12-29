@@ -1,75 +1,115 @@
 #!/usr/bin/env python3
-"""Render simple dependency-free SVG charts from Kinship results.json."""
+"""Draw the two pictures of the README from measure.py's results.json, as SVG.
+
+Usage:
+  plot.py results.json OUT
+"""
 
 import json
+import pathlib
 import sys
-from pathlib import Path
+
+INK, QUIET, GRID, SURFACE = "#191919", "#666666", "#e4e4e4", "#ffffff"
+BLUE, ORANGE = "#257de0", "#f47230"
+WIDTH, HEIGHT = 960, 480
+LEFT, RIGHT, TOP, BOTTOM = 76, 40, 84, 56
 
 
-def render_bars_svg(title: str, bars: list[tuple[str, float, str]], out_path: Path) -> None:
-    width, height = 720, 320
-    margin_l, margin_r, margin_t, margin_b = 70, 30, 50, 55
-    plot_w = width - margin_l - margin_r
-    plot_h = height - margin_t - margin_b
-    max_val = max((v for _, v, _ in bars), default=1.0) or 1.0
-
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-        '<rect width="100%" height="100%" fill="#111827"/>',
-        f'<text x="{width // 2}" y="30" fill="#f9fafb" font-family="sans-serif" font-size="18" text-anchor="middle">{title}</text>',
-    ]
-
-    bar_w = plot_w / max(len(bars), 1) * 0.6
-    step = plot_w / max(len(bars), 1)
-    for i, (label, val, color) in enumerate(bars):
-        bh = (val / max_val) * plot_h
-        x = margin_l + i * step + (step - bar_w) / 2
-        y = margin_t + plot_h - bh
-        parts.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{bar_w:.1f}" height="{bh:.1f}" fill="{color}" rx="4"/>')
-        parts.append(
-            f'<text x="{x + bar_w / 2:.1f}" y="{y - 6:.1f}" fill="#e5e7eb" '
-            f'font-family="sans-serif" font-size="12" text-anchor="middle">{val:.1f}</text>'
-        )
-        parts.append(
-            f'<text x="{x + bar_w / 2:.1f}" y="{height - 25}" fill="#d1d5db" '
-            f'font-family="sans-serif" font-size="12" text-anchor="middle">{label}</text>'
-        )
-
-    parts.append("</svg>\n")
-    out_path.write_text("\n".join(parts))
+def text(x, y, words, size=15, ink=QUIET, anchor="start", weight="400"):
+    return f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{ink}" text-anchor="{anchor}" font-weight="{weight}">{words}</text>'
 
 
-def main() -> int:
+def steps(most):
+    """Round values for an axis from 0 to a little over `most`."""
+    for step in (n * 10**power for power in range(-2, 7) for n in (1, 2, 5)):
+        if most / step <= 5:
+            return [step * n for n in range(int(most / step) + 2)]
+    raise SystemExit("nothing to draw")
+
+
+def frame(title, under, ticks, unit):
+    """The surface, the title, and a grid with its values. Also gives where a value lies."""
+    top = ticks[-1]
+
+    def at(value):
+        return HEIGHT - BOTTOM - value / top * (HEIGHT - TOP - BOTTOM)
+
+    parts = [f'<rect width="{WIDTH}" height="{HEIGHT}" fill="{SURFACE}"/>', text(24, 34, title, 20, INK, weight="600"), text(24, 58, under)]
+    for tick in ticks:
+        parts.append(f'<line x1="{LEFT}" x2="{WIDTH - RIGHT}" y1="{at(tick):.1f}" y2="{at(tick):.1f}" stroke="{GRID}"/>')
+        parts.append(text(LEFT - 10, at(tick) + 5, f"{tick:,.0f}{unit if tick == top else ''}", 14, anchor="end"))
+    return parts, at
+
+
+def save(path, parts, says):
+    path.write_text(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" font-family="system-ui, sans-serif" role="img">'
+        f"<title>{says}</title>" + "\n".join(parts) + "</svg>\n"
+    )
+    print(path)
+
+
+def work(timeline, path):
+    points, marks = timeline["points"], timeline["marks"]
+    forks = sorted({point[1] for point in points})
+    end = max(point[0] for point in points)
+    parts, y = frame(
+        f"{len(forks)} running machines get a faster function at once",
+        "What each machine unzips, in MB/s. One line is one machine. None was restarted.",
+        steps(max(point[2] for point in points)), "",
+    )
+
+    def x(seconds):
+        return LEFT + seconds / end * (WIDTH - LEFT - RIGHT)
+
+    for at, words in marks:
+        parts.append(f'<line x1="{x(at):.1f}" x2="{x(at):.1f}" y1="{TOP}" y2="{HEIGHT - BOTTOM}" stroke="{QUIET}" stroke-width="1.5" stroke-dasharray="6 4"/>')
+        parts.append(text(x(at) + 8, TOP + 14, words, 15, INK))
+    for fork in forks:
+        line = " ".join(f"{x(point[0]):.1f},{y(point[2]):.1f}" for point in points if point[1] == fork)
+        parts.append(f'<polyline points="{line}" fill="none" stroke="{BLUE}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-opacity="0.75"/>')
+    for second in range(0, int(end) + 1, 10):
+        parts.append(text(x(second), HEIGHT - BOTTOM + 24, f"{second} s", 14, anchor="middle"))
+    save(path, parts, "Unzipping speed of each running machine over time, rising as the improvement arrives")
+
+
+def bars(delivery, restart, path):
+    counts = sorted(set(delivery) & set(restart), key=int)
+    kinds = [("Kinship, into running machines", BLUE, [delivery[count]["given_s"]["middle"] for count in counts]),
+             ("New machines from a new point", ORANGE, [restart[count]["made_s"]["middle"] for count in counts])]
+    parts, y = frame(
+        "Until the last machine has the faster function",
+        "Seconds, the middle of 5 runs. New machines also lose what the old ones had in memory.",
+        steps(max(value for _, _, values in kinds for value in values)), "",
+    )
+    wide = (WIDTH - LEFT - RIGHT) / len(counts)
+    for place, count in enumerate(counts):
+        middle = LEFT + wide * (place + 0.5)
+        parts.append(text(middle, HEIGHT - BOTTOM + 24, f"{count} machines", 15, INK, "middle"))
+        for (_, color, values), left in zip(kinds, (middle - 25, middle + 1)):
+            top, base = y(values[place]), y(0)
+            round_by = min(4, base - top)
+            parts.append(f'<path d="M{left} {base:.1f}V{top + round_by:.1f}q0 {-round_by:.1f} {round_by:.1f} {-round_by:.1f}h{24 - 2 * round_by:.1f}'
+                         f'q{round_by:.1f} 0 {round_by:.1f} {round_by:.1f}V{base:.1f}z" fill="{color}"/>')
+            outside = left - 6 if left < middle - 1 else left + 30
+            parts.append(text(outside, top + 5, f"{values[place]:.1f}", 15, INK, "end" if left < middle - 1 else "start"))
+    for place, (words, color, _) in enumerate(kinds):
+        parts.append(f'<rect x="{WIDTH - 300}" y="{24 + 22 * place}" width="12" height="12" rx="3" fill="{color}"/>')
+        parts.append(text(WIDTH - 280, 35 + 22 * place, words, 14))
+    save(path, parts, "Seconds until 5 and 10 machines have the faster function, by Kinship and by making new machines")
+
+
+def main():
     if len(sys.argv) != 3:
-        print(f"Usage: {sys.argv[0]} <results.json> <out_dir>", file=sys.stderr)
-        return 2
-
-    results_path = Path(sys.argv[1])
-    out_dir = Path(sys.argv[2])
-    out_dir.mkdir(parents=True, exist_ok=True)
-    data = json.loads(results_path.read_text())
-
-    delivery = data.get("delivery", {})
-    bars = []
-    for n in ("5", "10", "20"):
-        if n in delivery:
-            bars.append((f"delivery N={n}", float(delivery[n].get("apply_ms", 0)), "#22c55e"))
-            bars.append((f"restart N={n}", float(delivery[n].get("restart_ms", 0)), "#ef4444"))
-    if bars:
-        render_bars_svg("Delivery vs Restart (ms)", bars, out_dir / "delivery-vs-restart.svg")
-
-    speed = data.get("speed", {})
-    if speed:
-        sbars = [
-            ("adler old", float(speed.get("adler_old", 0)), "#64748b"),
-            ("adler new", float(speed.get("adler_new", 0)), "#22c55e"),
-            ("crc old", float(speed.get("crc_old", 0)), "#64748b"),
-            ("crc new", float(speed.get("crc_new", 0)), "#3b82f6"),
-        ]
-        render_bars_svg("Throughput (MB/s)", sbars, out_dir / "throughput.svg")
-
-    return 0
+        raise SystemExit(__doc__)
+    results = json.loads(pathlib.Path(sys.argv[1]).read_text())
+    out = pathlib.Path(sys.argv[2])
+    out.mkdir(parents=True, exist_ok=True)
+    if "timeline" in results:
+        work(results["timeline"], out / "work-over-time.svg")
+    if "delivery" in results and "restart" in results:
+        bars(results["delivery"], results["restart"], out / "delivery-against-restart.svg")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
