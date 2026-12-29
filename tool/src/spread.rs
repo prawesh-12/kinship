@@ -1,5 +1,6 @@
 //! One improvement for many families: each other family here with the same library, and each other copy of the file in
-//! a family, gets its own two layers, after a live check on calls of its own. The first verdict saves the writing, and never stands in for that check.
+//! a family, gets its own two layers, after a live check on calls of its own. The first verdict saves the writing, and
+//! never stands in for that check.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -14,7 +15,7 @@ use crate::apply;
 use crate::atlas;
 use crate::capture::{self, Candidate};
 use crate::host::{self, SPREAD};
-use crate::library::Card;
+use crate::library::{self, Card};
 use crate::output;
 use crate::rollout::{self, Plan};
 use crate::scout::{self, Origin};
@@ -45,7 +46,14 @@ pub async fn spread(control: &Control, id: &str, plan: &Plan<'_>) -> anyhow::Res
         let Some(machine) = ids.first() else { continue };
         let machines = host::machines()?;
         let own = ids.iter().filter_map(|id| machines.get(id)).any(|region| region.under.contains(&record.parent));
-        for file in copies(record, &base, machine).await? {
+        let files = copies(record, &base, machine).await?;
+        if files.is_empty() {
+            let result = format!("left out: no program there uses a {}", record.function.file);
+            eprintln!("{base}: {result}");
+            let file = record.function.file.clone();
+            found.push(Family { base: base.clone(), file, machines: ids.len(), id: None, not_judged: true, result });
+        }
+        for file in files {
             if own && file == record.function.file {
                 continue;
             }
@@ -73,12 +81,16 @@ pub async fn spread(control: &Control, id: &str, plan: &Plan<'_>) -> anyhow::Res
     Ok(found)
 }
 
-/// The files of this name in the family's memory: the record's own path, and any other.
+/// The files of this name in the family's memory: at the record's own path, and at any other.
 async fn copies(record: &Record, base: &str, machine: &str) -> anyhow::Result<BTreeSet<String>> {
-    let own = &record.function.file;
-    let mut files = BTreeSet::from([own.clone()]);
+    let own = Path::new(&record.function.file);
+    let mut files = BTreeSet::new();
     for line in atlas::of_family(base, machine).await? {
-        if Path::new(&line.file).file_name() == Path::new(own).file_name() {
+        let there = Path::new(&line.file);
+        // The card's libz.so.1 is a link to the file that is mapped, libz.so.1.3.1.
+        if library::is_library(&record.function.file, &line.file) {
+            files.insert(record.function.file.clone());
+        } else if there.file_name() == own.file_name() {
             files.insert(line.file);
         }
     }

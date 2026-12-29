@@ -38,7 +38,7 @@ pub async fn rollout(control: &Control, card: &Card, dir: &Path, plan: &Plan<'_>
         let raw = std::fs::read(&verdict).with_context(|| format!("reading {}", verdict.display()))?;
         let found: Verdict = serde_json::from_slice(&raw).with_context(|| format!("parsing {}", verdict.display()))?;
         if let Err(why) = found.gain() {
-            bail!("{} is not worth giving out: {why}", dir.display());
+            bail!("not worth giving out: {why}");
         }
     }
     let author = std::fs::read_to_string(dir.join("author.txt")).unwrap_or_else(|_| "unknown".into());
@@ -62,23 +62,31 @@ pub async fn rollout(control: &Control, card: &Card, dir: &Path, plan: &Plan<'_>
     }
 }
 
+/// How many running relatives a share gives it to.
+fn reached(records: &[Record], record: &Record, relatives: &[String], share: u8) -> usize {
+    let tried = Record { share, ..record.clone() };
+    relatives.iter().filter(|machine| status::should_have(records, &tried, machine)).count()
+}
+
 /// The smallest share from `least` up that gives it to one running relative.
 fn reaching(records: &[Record], record: &Record, relatives: &[String], least: u8) -> u8 {
-    (least..100)
-        .find(|share| {
-            let tried = Record { share: *share, ..record.clone() };
-            relatives.iter().any(|machine| status::should_have(records, &tried, machine))
-        })
-        .unwrap_or(100)
+    (least..100).find(|share| reached(records, record, relatives, *share) > 0).unwrap_or(100)
 }
 
 async fn steps(control: &Control, card: &Card, id: &str, plan: &Plan<'_>) -> anyhow::Result<()> {
     let mut last = None;
-    for step in plan.steps {
+    let mut had = 0;
+    for (number, step) in plan.steps.iter().enumerate() {
         let records = apply::load_all_records()?;
         let record = records.iter().find(|one| one.id == id).context("its record is gone")?;
         let relatives = scout::relatives(&record.parent)?;
         let used = reaching(&records, record, &relatives, *step);
+        let now = reached(&records, record, &relatives, used);
+        // A step that reaches no other machine shows nothing new. The last one always comes: it is also for those asleep.
+        if now == had && number + 1 < plan.steps.len() {
+            continue;
+        }
+        had = now;
         let mut before = Before::new(&record.parent)?;
 
         let (has_it, running, seconds) = apply::set_share(control, id, used).await?;

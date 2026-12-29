@@ -78,7 +78,7 @@ for id in "${running[@]}"; do before[$id]="$(number "$id" total)"; done
 
 part "1. Coding agents' machines, all forks of one: each installs packages, clones, unpacks and tests, in its own order"
 table
-echo "The same four tasks take $(same_tasks "${running[0]}" | tee "$work/slow") s of processor time."
+echo "The same four tasks take $(same_tasks "${running[0]}" | tee "$work/slow") s of processor time in one of them."
 
 part "2. Where do all of them spend their time?"
 show top --seconds 15 | head -9 | tee "$work/top"
@@ -103,8 +103,6 @@ for one in "${running[@]}"; do
     [ "$(number "$one" total)" -ge "${before[$one]}" ] || fail "$one began its count again"
 done
 table
-echo "The same four tasks took $(cat "$work/slow") s, and take $(same_tasks "${running[0]}" | tee "$work/fast") s now."
-jq -en "$(cat "$work/fast") < $(cat "$work/slow") * 0.98" > /dev/null || fail "the tasks are not faster"
 
 part "5. A machine that slept wakes with it. A new fork of the old point has it from birth"
 wake "$sleeper"
@@ -117,12 +115,13 @@ echo "$born is new:  $(vx machine exec "$born" -- cat /progress)"
 remove "$born"
 born=""
 
-part "6. One version for every family that has the same git, each after live calls of its own"
+part "6. One version for every copy of git: Ubuntu has two, and other families have theirs. Each after live calls of its own"
 sleep_now "${running[@]:1}"
 for name in "${others[@]}"; do in_family "$name" only 1; done
 code=0
-show spread "$id" --minutes 0 --calls 100 || code=$?
-echo "(exit $code: 0 when every one has it. The data family has no git)"
+show spread "$id" --minutes 0 --calls 100 2> "$work/said" || code=$?
+grep '^mch_\|^  ' "$work/said"
+[ $code -eq 0 ] || [ $code -eq 3 ] || fail "spread ended with $code"
 if [ -f "$HOME/family-rl.json" ]; then
     KINSHIP_FAMILY=rl "$K" status --json | jq -e '[.[] | select(.share == 100)] | length > 0' > /dev/null || fail "the rl family did not get it"
     echo
@@ -131,6 +130,9 @@ if [ -f "$HOME/family-rl.json" ]; then
 fi
 for name in "${others[@]}"; do in_family "$name" only 0; done
 only "$AWAKE"
+echo
+echo "The same four tasks took $(cat "$work/slow") s, and take $(same_tasks "${running[0]}" | tee "$work/fast") s now."
+jq -en "$(cat "$work/fast") < $(cat "$work/slow") * 0.97" > /dev/null || fail "the tasks are not faster"
 
 part "7. One command takes it back, one gives it again"
 show withdraw "$id" | head -1
