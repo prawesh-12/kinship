@@ -42,21 +42,49 @@ const DOOR_COST: f64 = 2.0;
 /// Bytes at the end of the free place that the timing loop needs: it is never given to new code.
 pub const LOOP_ROOM: usize = speed::LOOP_STUB_LEN + 1;
 
+/// Where the calls of a function arrive in one scout.
+#[derive(Debug, Clone, Copy)]
+struct Arrival {
+    page: u64,
+    offset: usize,
+    /// What is there, but for the breakpoint that the vmm puts in its place.
+    first_bytes: [u8; 4],
+    /// How far behind the original's entry that is: a scout made of an improved machine calls the new code.
+    behind: i64,
+}
+
+impl Arrival {
+    fn of(control: &Control, scout: &Scout, place: &Place) -> anyhow::Result<Self> {
+        let entry = Self {
+            page: place.entry_page,
+            offset: place.entry % 4096,
+            first_bytes: place.first_bytes,
+            behind: 0,
+        };
+        let Some(call) = place.calls.first() else { return Ok(entry) };
+        let page = place.pages.get(&(call / 4096)).context("a call lies in a page nobody looked at")?;
+        let there = host::page(control, &scout.region.name, *page)?;
+        let far = there[call % 4096 + 1..].first_chunk().map_or(0, |far| i32::from_le_bytes(*far));
+        let leads = call + 5;
+        let behind = leads as i64 + i64::from(far) - place.entry as i64;
+        if behind == 0 {
+            return Ok(entry);
+        }
+        let to = place.entry as i64 + behind;
+        ensure!(to / 4096 == place.free_start() as i64 / 4096, "the scout's calls lead neither to the function nor to a version of it");
+        let offset = (to % 4096) as usize;
+        let new = host::page(control, &scout.region.name, place.free_page)?;
+        let first_bytes = *new[offset..].first_chunk().context("a version begins at the end of a page")?;
+        Ok(Self { page: place.free_page, offset, first_bytes, behind })
+    }
+}
+
 /// A held scout's memory, straight through its layers.
 struct ScoutSource<'a> {
     control: &'a Control,
     region: &'a str,
     size: u64,
-    /// The page of the function's entry, and where in it: the vmm has a breakpoint there meanwhile.
-    entry: (u64, usize),
-    first_bytes: [u8; 4],
-}
-
-impl<'a> ScoutSource<'a> {
-    fn new(control: &'a Control, scout: &'a Scout, place: &Place) -> Self {
-        let entry = (place.entry_page, place.entry % 4096);
-        Self { control, region: &scout.region.name, size: place.size, entry, first_bytes: place.first_bytes }
-    }
+    arrival: Arrival,
 }
 
 impl Source for ScoutSource<'_> {
@@ -65,9 +93,9 @@ impl Source for ScoutSource<'_> {
             return Ok(None);
         }
         let mut page = host::page(self.control, self.region, number)?;
-        let (entry, at) = self.entry;
-        if number == entry {
-            page[at..at + self.first_bytes.len()].copy_from_slice(&self.first_bytes);
+        let Arrival { offset, first_bytes, .. } = self.arrival;
+        if number == self.arrival.page {
+            page[offset..offset + first_bytes.len()].copy_from_slice(&first_bytes);
         }
         Ok(Some(page))
     }
@@ -133,11 +161,12 @@ async fn next_stop(orders: &mut host::Orders) -> anyhow::Result<Option<caught_an
 async fn each_stop(
     scout: &Scout,
     place: &Place,
+    arrival: Arrival,
     skip: usize,
     mut each: impl FnMut(State) -> anyhow::Result<bool>,
 ) -> anyhow::Result<()> {
     let mut orders = scout.orders();
-    let trap = Trap { page: place.entry_page, offset: (place.entry % 4096) as u32 };
+    let trap = Trap { page: arrival.page, offset: arrival.offset as u32 };
     orders.catch(CatchRequest { trap: Some(trap) }).await.context("the scout cannot be stopped: is our vmm running")?;
     let start = Instant::now();
     let done = async {
@@ -149,8 +178,12 @@ async fn each_stop(
             let mut enough = start.elapsed() > LONGEST;
             if number >= skip {
                 let state = state_of(&held.processor.context("the vmm gave no state of the caught processor")?);
-                let rip = state.regs()?.rip;
-                ensure!(rip % 4096 == place.entry as u64 % 4096, "the scout stands at {rip:#x}, not at the function");
+                let mut regs = state.regs()?;
+                let rip = regs.rip;
+                ensure!(rip % 4096 == arrival.offset as u64, "the scout stands at {rip:#x}, not at the function");
+                // From here on it is a call of the original, wherever this scout's calls lead.
+                regs.rip = rip.wrapping_add_signed(-arrival.behind);
+                let state = state.with_regs(&regs);
                 // Judging blocks, and what the scout is asked runs beside it.
                 enough |= tokio::task::block_in_place(|| each(state))?;
             }
@@ -627,12 +660,13 @@ pub async fn judge(
     skip: usize,
 ) -> anyhow::Result<Vec<Verdict>> {
     let mut judging = Judging::new(card, place, records, candidates, calls)?;
-    each_stop(scout, place, skip, |state| {
+    let arrival = Arrival::of(control, scout, place)?;
+    each_stop(scout, place, arrival, skip, |state| {
         if card.size_argument.is_none() && host::random(ONE_IN) > 0 {
             return Ok(false);
         }
         if let Some(size) = judging.take(&state)? {
-            let mut source = ScoutSource::new(control, scout, place);
+            let mut source = ScoutSource { control, region: &scout.region.name, size: place.size, arrival };
             judging.judge(state, size, &mut source)?;
         }
         Ok(judging.has_enough())
@@ -696,11 +730,12 @@ pub async fn capture(
     if calls == 0 {
         return Ok(stop_ms);
     }
-    each_stop(scout, place, skip, |state| {
+    let arrival = Arrival::of(control, scout, place)?;
+    each_stop(scout, place, arrival, skip, |state| {
         let start = Instant::now();
         let number = stop_ms.len();
         if keep {
-            let mut source = ScoutSource::new(control, scout, place);
+            let mut source = ScoutSource { control, region: &scout.region.name, size: place.size, arrival };
             let mut tape = Tape::new(&mut source);
             // A new version needs these two, though the original may not touch the second.
             tape.page(place.entry_page)?;
