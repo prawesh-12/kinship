@@ -128,13 +128,32 @@ pub async fn make(point: &str) -> anyhow::Result<Scout> {
     };
     match held(&machine).await {
         Ok((region, socket)) => {
-            Ok(Scout { machine, region, socket, point: point.to_string(), made_point: false, keep: false })
+            let scout = Scout { machine, region, socket, point: point.to_string(), made_point: false, keep: false };
+            begin(&scout)?;
+            Ok(scout)
         }
         Err(why) => {
             remove(&machine);
             Err(why)
         }
     }
+}
+
+/// Has the scout do what the family's file says its machines will do (`begin`, with a number that grows in `$n`): for a
+/// family whose point only waits for work, such as the image of a training task.
+fn begin(scout: &Scout) -> anyhow::Result<()> {
+    let machines = host::machines()?;
+    let base = host::base_layer(&scout.region);
+    let of_it = |family: &Value| {
+        family.get("point").and_then(Value::as_str) == Some(&scout.point)
+            || forks(family).iter().any(|fork| machines.get(*fork).and_then(host::base_layer) == base)
+    };
+    let Some(family) = family_files().into_iter().find(of_it) else { return Ok(()) };
+    if let Some(command) = family.get("begin").and_then(Value::as_str) {
+        let for_ever = format!("(n=0; while :; do {command}; n=$((n + 1)); done) > /dev/null 2>&1 < /dev/null &");
+        vx::inside(&scout.machine, &["sh", "-c", &for_ever]).context("the scout does not begin its work")?;
+    }
+    Ok(())
 }
 
 /// Capture a fresh point of a running relative and launch a scout from it.

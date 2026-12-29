@@ -36,6 +36,8 @@ pub struct Asked<'a> {
     pub best: bool,
     /// The most bytes a version may have, so that other functions of the library find room too.
     pub room: usize,
+    /// Tell of the last tries of an earlier command, too.
+    pub go_on: bool,
 }
 
 /// The first block between lines of three backticks, else all of it.
@@ -105,6 +107,15 @@ fn refusal(verdict: &Verdict) -> String {
 fn last_try(dir: &Path) -> usize {
     let entries = fs::read_dir(dir).into_iter().flatten().flatten();
     entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok()).max().unwrap_or(0)
+}
+
+/// What the task text tells of the last tries before number `first`, from their folders.
+fn told_before(all: &Path, first: usize) -> Vec<String> {
+    let told = |number: usize| {
+        let read = |name: &str| fs::read_to_string(all.join(number.to_string()).join(name)).ok();
+        Some(format!("Try {number}: {}\nIts code:\n{}", read("reason.txt")?.trim(), read("new.c")?))
+    };
+    (first.saturating_sub(TOLD)..first).filter_map(told).collect()
 }
 
 struct Loop<'a> {
@@ -198,7 +209,7 @@ pub async fn propose(
     host::make_state_dir()?;
     let all = PathBuf::from(TRIES).join(&card.name);
     let first = last_try(&all) + 1;
-    let mut earlier: Vec<String> = Vec::new();
+    let mut earlier: Vec<String> = if asked.go_on { told_before(&all, first) } else { Vec::new() };
     let mut accepted: Option<(f64, PathBuf)> = None;
 
     for number in first..first + asked.tries {

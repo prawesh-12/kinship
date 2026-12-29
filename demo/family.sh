@@ -110,7 +110,8 @@ printf '%s\n' "${forks[@]}" | jq -R . | jq -s \
     --arg frozen "$frozen_disk" \
     --arg net "$net_id" \
     --arg parent "$parent_id" \
-    '{point: $point, frozen: $frozen, net: $net, parent: $parent, forks: .}' \
+    --arg begin "$([ "$WORK" = rl ] && echo 'python3 /work/rl.py rollout $n')" \
+    '{point: $point, frozen: $frozen, net: $net, parent: $parent, forks: .} + (if $begin == "" then {} else {begin: $begin} end)' \
     > "$OUTPUT_FILE"
 
 KINSHIP_FAMILY="$NAME" "${SCRIPT_DIR}/progress.sh"

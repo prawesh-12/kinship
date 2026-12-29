@@ -140,6 +140,9 @@ enum Command {
         /// The most bytes a version may have: the library's other functions need room too
         #[arg(long, default_value_t = 4096)]
         room: usize,
+        /// Go on from the last tries of an earlier command
+        #[arg(long)]
+        go_on: bool,
         /// Who writes the versions, such as a model's name; the command when not given
         #[arg(long)]
         author: Option<String>,
@@ -544,11 +547,12 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             calls,
             best,
             room,
+            go_on,
             author,
         } => {
             let control = open_control()?;
             let card_obj = Card::load(&card)?;
-            let asked = Asked { command: &with, author: author.as_deref(), tries, calls, best, room };
+            let asked = Asked { command: &with, author: author.as_deref(), tries, calls, best, room, go_on };
             let accepted = kinship::propose::propose(&control, &card_obj, &card, &asked).await?;
             match accepted {
                 Some(dir) => {
@@ -615,7 +619,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             check,
         } => {
             let control = open_control()?;
-            let asked = Asked { command: &with, author: author.as_deref(), tries, calls, best: false, room };
+            let asked = Asked { command: &with, author: author.as_deref(), tries, calls, best: false, room, go_on: false };
             let plan = Plan { steps: &[5, 25, 100], minutes: 1, check: check.as_deref(), calls, unjudged: false, machine: None };
             let improved = kinship::cycle::cycle(&control, &asked, &plan, rounds, min_share, json).await?;
             Ok(if improved == rounds { output::EXIT_OK } else { output::EXIT_FAIL })
