@@ -15,5 +15,6 @@ export HOME
 exec sudo --preserve-env=VIRTAX_API,VIRTAX_API_KEY env \
     "PATH=$PATH" \
     "HOME=$HOME" \
+    "KINSHIP_FAMILY=${KINSHIP_FAMILY:-}" \
     "KINSHIP_HOME=$KINSHIP_HOME" \
     "$KINSHIP_BIN" "$@"

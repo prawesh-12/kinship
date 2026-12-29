@@ -16,6 +16,7 @@ pub const VMMS: &str = "/run/virtax/vmm";
 pub const STATE_DIR: &str = "/var/lib/kinship";
 pub const IMPROVEMENTS: &str = "/var/lib/kinship/improvements";
 pub const TRIES: &str = "/var/lib/kinship/tries";
+pub const SPREAD: &str = "/var/lib/kinship/spread";
 pub const CALLS: &str = "/var/lib/kinship/calls";
 pub const ATLAS_CACHE: &str = "/var/lib/kinship/atlas";
 pub const FILES_CACHE: &str = "/var/lib/kinship/files";

@@ -170,7 +170,7 @@ pub async fn propose(
     asked: &Asked<'_>,
 ) -> anyhow::Result<Option<PathBuf>> {
     let records = apply::load_all_records()?;
-    let place = whereis::find(control, card, &records, whereis::newest_open(&records, &card.name), None).await?;
+    let place = whereis::find(control, card, &records, None, None).await?;
     let free = door::room(&place.code, place.end, 1).context("the library's last page has no free place left")?;
     let room = (4096 - free % 4096).saturating_sub(LOOP_ROOM).min(asked.room);
 

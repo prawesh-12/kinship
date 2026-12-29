@@ -10,7 +10,8 @@
 //!    and never taken out ([`stones`]).
 
 const PAGE: usize = 4096;
-const ENDBR64: [u8; 4] = [0xf3, 0x0f, 0x1e, 0xfa];
+/// `endbr64`, which does nothing in a program: every function begins with it that can have a door.
+pub const ENDBR64: [u8; 4] = [0xf3, 0x0f, 0x1e, 0xfa];
 
 /// Bytes to replace, all inside one 4 KB page. `at` counts from the start of the code given.
 #[derive(Debug, Clone, PartialEq, Eq)]

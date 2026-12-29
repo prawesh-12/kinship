@@ -16,6 +16,7 @@ pub mod output;
 pub mod propose;
 pub mod rollout;
 pub mod scout;
+pub mod spread;
 pub mod status;
 pub mod survey;
 pub mod vx;

@@ -25,6 +25,8 @@ pub struct Plan<'a> {
     pub calls: usize,
     /// Give out code without a verdict that vouches for it: only to see that the rollout stops it.
     pub unjudged: bool,
+    /// A machine of the family to give it to: the family that is worked on when none.
+    pub machine: Option<&'a str>,
 }
 
 /// Gives the code in `dir` (`new.bin`, `verdict.json`) to more and more machines. Whatever goes wrong on the way,
@@ -43,7 +45,7 @@ pub async fn rollout(control: &Control, card: &Card, dir: &Path, plan: &Plan<'_>
     let verdict = (!plan.unjudged).then_some(verdict.as_path());
     // Share 0: only its id says which machines are chosen.
     let new = dir.join("new.bin");
-    let applied = apply::apply(control, card, &new, 0, None, author.trim(), verdict, plan.unjudged).await?;
+    let applied = apply::apply(control, card, &new, 0, None, author.trim(), verdict, plan.unjudged, plan.machine).await?;
     let id = applied.id;
 
     let Err(why) = steps(control, card, &id, plan).await else { return Ok(id) };
@@ -123,8 +125,8 @@ async fn judge_again(
     calls: usize,
     not: Option<&str>,
 ) -> anyhow::Result<(Verdict, Option<String>)> {
-    let place = whereis::find(control, card, records, Some(&record.id), None).await?;
     let (scout, from, skip) = scout::fresh(&record.parent, not).await?;
+    let place = whereis::of(control, card, records, record).await?;
     let shipped = [Candidate::shipped(record)];
     let verdicts = capture::judge(control, card, &place, records, &scout, &shipped, calls, skip).await?;
     Ok((verdicts.into_iter().next().context("no verdict")?, from))

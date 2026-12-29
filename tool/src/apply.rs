@@ -99,7 +99,7 @@ fn vouched(verdict: &Path, sha256: &str) -> anyhow::Result<String> {
     Ok(raw)
 }
 
-/// Apply a compiled `new.bin` for `card` to the family:
+/// Apply a compiled `new.bin` for `card` to the family of `machine`, or to the one that is worked on:
 /// 1. Validates verdict (unless `--unjudged`).
 /// 2. Writes record with share 0 to reserve layer names.
 /// 3. Builds code and door layers over the parent chain.
@@ -114,6 +114,7 @@ pub async fn apply(
     author: &str,
     verdict_path: Option<&Path>,
     unjudged: bool,
+    machine: Option<&str>,
 ) -> anyhow::Result<ApplyResult> {
     let _lock = Lock::acquire(Duration::from_secs(60))?;
     let new_code = fs::read(code_bin)
@@ -137,8 +138,8 @@ pub async fn apply(
         + 1;
     let id = edits::short_id(&card.name, next_num);
 
-    let replaces = replaces_opt.or_else(|| whereis::newest_open(&records, &card.name)).map(String::from);
-    let place: Place = whereis::find(control, card, &records, replaces.as_deref(), None).await?;
+    let place: Place = whereis::find(control, card, &records, replaces_opt, machine).await?;
+    let replaces = place.replaces.clone();
 
     let parent_records: Vec<Record> = records
         .iter()

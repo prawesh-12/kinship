@@ -191,16 +191,29 @@ async fn held(machine: &str) -> anyhow::Result<(host::Region, PathBuf)> {
     }
 }
 
-/// What `family.sh` wrote, of whoever called sudo.
-fn family_file() -> Option<Value> {
+/// What `family.sh` wrote, of whoever called sudo: `family.json` first, then `family-<name>.json` of each other one.
+fn family_files() -> Vec<Value> {
     let homes = [
         std::env::var("SUDO_USER").ok().map(|user| format!("/home/{user}")),
         std::env::var("HOME").ok(),
     ];
-    homes
-        .into_iter()
-        .flatten()
-        .find_map(|home| serde_json::from_slice(&std::fs::read(format!("{home}/family.json")).ok()?).ok())
+    let named = std::env::var("KINSHIP_FAMILY").ok().filter(|name| !name.is_empty()).map(|name| format!("family-{name}.json"));
+    let mut found: Vec<(bool, String, Value)> = Vec::new();
+    for home in homes.into_iter().flatten() {
+        for file in std::fs::read_dir(home).into_iter().flatten().flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            if name.starts_with("family")
+                && name.ends_with(".json")
+                && !found.iter().any(|(_, known, _)| *known == name)
+                && let Some(family) = std::fs::read(file.path()).ok().and_then(|raw| serde_json::from_slice(&raw).ok())
+            {
+                found.push((named.as_ref() != Some(&name), name, family));
+            }
+        }
+    }
+    // The one KINSHIP_FAMILY names is first, and `family.json` before `family-...`.
+    found.sort_by(|a, b| (a.0, a.1.replace(".json", "")).cmp(&(b.0, b.1.replace(".json", ""))));
+    found.into_iter().map(|(_, _, family)| family).collect()
 }
 
 fn forks(family: &Value) -> Vec<&str> {
@@ -208,22 +221,19 @@ fn forks(family: &Value) -> Vec<&str> {
     forks.into_iter().flatten().filter_map(Value::as_str).collect()
 }
 
-/// The point a family machine was made from. Virtax does not say it of a machine, so it comes from
-/// `KINSHIP_POINT` or from `family.json`, and only for a machine that has the same lowest layer as one named there.
+/// The point a family machine was made from. Virtax does not say it of a machine, so it comes from the files that
+/// `family.sh` wrote, for a machine that has the same lowest layer as one named there, or from `KINSHIP_POINT`.
 pub fn point_of(machine: &str) -> anyhow::Result<String> {
-    if let Ok(point) = std::env::var("KINSHIP_POINT")
-        && !point.is_empty()
-    {
-        return Ok(point);
-    }
     let machines = host::machines()?;
     let base = |id: &str| machines.get(id).and_then(host::base_layer);
-    family_file()
-        .filter(|family| {
+    family_files()
+        .into_iter()
+        .find(|family| {
             let forks = forks(family);
             forks.contains(&machine) || forks.iter().any(|fork| base(fork).is_some() && base(fork) == base(machine))
         })
         .and_then(|family| Some(family.get("point")?.as_str()?.to_string()))
+        .or_else(|| std::env::var("KINSHIP_POINT").ok().filter(|point| !point.is_empty()))
         .with_context(|| format!("the point {machine} was made from is not known: set KINSHIP_POINT to it"))
 }
 
@@ -241,11 +251,12 @@ pub fn families() -> anyhow::Result<BTreeMap<String, Vec<String>>> {
     Ok(families)
 }
 
-/// The machines of the family that is worked on: the one `family.json` names, else the largest here.
+/// The machines of the family that is worked on: the one that `KINSHIP_FAMILY` or else `family.json` names, else the
+/// largest here.
 pub fn family() -> anyhow::Result<Vec<String>> {
     let families = families()?;
-    let named = family_file().and_then(|file| {
-        let forks = forks(&file);
+    let named = family_files().first().and_then(|file| {
+        let forks = forks(file);
         families.values().find(|ids| ids.iter().any(|id| forks.contains(&id.as_str()))).cloned()
     });
     named

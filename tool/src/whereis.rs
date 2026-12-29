@@ -36,6 +36,8 @@ pub struct Place {
     /// Where the library's code ends, and that of every improvement so far.
     pub end: usize,
     pub family_count: usize,
+    /// The improvement of this function that a new one takes the place of here.
+    pub replaces: Option<String>,
     /// Whether no improvement has changed the entry's page yet.
     pub first: bool,
     /// The entries in that page of all functions with a card: those that may get a door one day.
@@ -62,17 +64,15 @@ impl std::fmt::Display for OwnCopy {
 
 impl std::error::Error for OwnCopy {}
 
-/// The improvement of `name` that is given out now: a new one takes its place, and is built without its door.
-pub fn newest_open<'a>(records: &'a [Record], name: &str) -> Option<&'a str> {
-    records
-        .iter()
-        .filter(|one| one.function.name == name && one.share > 0)
-        .max_by_key(|one| one.order)
-        .map(|one| one.id.as_str())
+/// The improvement of `name` that is given out now over one parent: a new one takes its place, and is built without
+/// its door.
+fn newest_open<'a>(of_parent: &[&'a Record], name: &str) -> Option<&'a str> {
+    let open = of_parent.iter().filter(|one| one.function.name == name && one.share > 0);
+    open.max_by_key(|one| one.order).map(|one| one.id.as_str())
 }
 
 /// Where the function of `card` is in the family's memory, and what a new version of it is built over: everything but
-/// the door of the one it `replaces`. Looks at `machine`, or at the family's machines until one has no copy of its own.
+/// the door of the one it `replaces`, which is the one given out there now when not said. Looks at `machine`, or at the family's machines until one has no copy of its own.
 /// Only reads.
 pub async fn find(
     control: &Control,
@@ -93,6 +93,18 @@ pub async fn find(
         }
     }
     Err(last.context("the family has no running machine")?)
+}
+
+/// The place of an improvement that is given out, in a machine of its own family.
+pub async fn of(control: &Control, card: &Card, records: &[Record], record: &Record) -> anyhow::Result<Place> {
+    let mut last = None;
+    for machine in scout::relatives(&record.parent)? {
+        match find_in(control, card, &machine, records, Some(&record.id)).await {
+            Err(why) if why.is::<OwnCopy>() => last = Some(why),
+            done => return done,
+        }
+    }
+    Err(last.with_context(|| format!("no running machine has {}", record.parent))?)
 }
 
 async fn find_in(
@@ -134,6 +146,7 @@ async fn find_in(
     let at = parent(control, &theirs, &[entry_page, free_page])?;
     let parent = theirs[at].clone();
     let of_parent: Vec<&Record> = records.iter().filter(|one| one.parent == parent).collect();
+    let replaces = replaces.or_else(|| newest_open(&of_parent, &card.name));
     let improvements: Vec<plan::Improvement> = of_parent.iter().map(|one| (*one).clone().into()).collect();
     let family = plan::below(&theirs[..=at], &improvements, replaces);
 
@@ -175,6 +188,7 @@ async fn find_in(
         .filter(same_page)
         .collect();
     Ok(Place {
+        replaces: replaces.map(String::from),
         first: !of_parent.iter().flat_map(|one| &one.edits).any(|edit| edit.page == entry_page),
         doorable,
         function: RecFunction { file: card.file.clone(), name: card.name.clone(), build_id: lib.build_id },

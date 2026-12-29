@@ -93,8 +93,6 @@ enum Command {
         origin: OriginArgs,
         #[arg(long, default_value_t = 0)]
         skip: usize,
-        #[arg(long)]
-        pid: Option<u32>,
     },
 
     /// Judge candidate binary(ies) against the original on live scout calls
@@ -162,6 +160,20 @@ enum Command {
         /// Take code without a verdict: only to see that the rollout stops a wrong version
         #[arg(long)]
         unjudged: bool,
+    },
+
+    /// Give an improvement to every other family here that has the same library, each after a live check of its own
+    Spread {
+        id: String,
+        #[arg(long, default_value = "5,25,100")]
+        steps: String,
+        #[arg(long, default_value_t = 1)]
+        minutes: u64,
+        /// Run inside every machine that has it, while it is rolled out; must end with 0
+        #[arg(long)]
+        check: Option<String>,
+        #[arg(long, default_value_t = 300)]
+        calls: usize,
     },
 
     /// Continuously re-judge active improvements on fresh scouts and withdraw on difference
@@ -267,14 +279,14 @@ fn parse_steps(spec: &str) -> anyhow::Result<Vec<u8>> {
     Ok(steps)
 }
 
-/// The function's place for a new version of it: without the door of the one that is given out now.
+/// The function's place for a new version of it, in the family that is worked on.
 async fn place(
     control: &Control,
     card: &Card,
     records: &[Record],
     machine: Option<&str>,
 ) -> anyhow::Result<whereis::Place> {
-    whereis::find(control, card, records, whereis::newest_open(records, &card.name), machine).await
+    whereis::find(control, card, records, None, machine).await
 }
 
 fn open_control() -> anyhow::Result<Control> {
@@ -379,6 +391,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 &author,
                 verdict.as_deref(),
                 unjudged,
+                None,
             )
             .await?;
             output::show(json, &res, |r| {
@@ -442,14 +455,14 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             })?;
             Ok(output::EXIT_OK)
         }
-        Command::Capture { card, calls, check: _, keep, origin, skip, pid } => {
+        Command::Capture { card, calls, check: _, keep, origin, skip } => {
             let control = open_control()?;
             let card = Card::load(&card)?;
             let records = kinship::apply::load_all_records()?;
             let place = place(&control, &card, &records, None).await?;
             let scout = scout::get(origin.or_family_of(&place.machine)).await?;
             let mut stops =
-                capture::capture(&control, &card, &place, &records, &scout, calls, skip, pid, keep).await?;
+                capture::capture(&control, &card, &place, &records, &scout, calls, skip, keep).await?;
             stops.sort_by(f64::total_cmp);
             let middle = stops.get(stops.len() / 2).copied().unwrap_or(0.0);
             let longest = stops.last().copied().unwrap_or(0.0);
@@ -562,12 +575,20 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             let card_obj = Card::load(&card)?;
             let parsed_steps = parse_steps(&steps)?;
             let last = parsed_steps.last().copied().unwrap_or(0);
-            let plan = Plan { steps: &parsed_steps, minutes, check: check.as_deref(), calls, unjudged };
+            let plan = Plan { steps: &parsed_steps, minutes, check: check.as_deref(), calls, unjudged, machine: None };
             let id = kinship::rollout::rollout(&control, &card_obj, &dir, &plan).await?;
             output::show(json, &serde_json::json!({ "id": id, "share": last }), |_| {
                 format!("{id} is at share {last}")
             })?;
             Ok(output::EXIT_OK)
+        }
+        Command::Spread { id, steps, minutes, check, calls } => {
+            let control = open_control()?;
+            let steps = parse_steps(&steps)?;
+            let plan = Plan { steps: &steps, minutes, check: check.as_deref(), calls, unjudged: false, machine: None };
+            let families = kinship::spread::spread(&control, &id, &plan).await?;
+            output::show(json, &families, |all| kinship::spread::format(all))?;
+            Ok(kinship::spread::exit_code(&families))
         }
         Command::Watch {
             ids,
@@ -595,7 +616,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
         } => {
             let control = open_control()?;
             let asked = Asked { command: &with, author: author.as_deref(), tries, calls, best: false, room };
-            let plan = Plan { steps: &[5, 25, 100], minutes: 1, check: check.as_deref(), calls, unjudged: false };
+            let plan = Plan { steps: &[5, 25, 100], minutes: 1, check: check.as_deref(), calls, unjudged: false, machine: None };
             let improved = kinship::cycle::cycle(&control, &asked, &plan, rounds, min_share, json).await?;
             Ok(if improved == rounds { output::EXIT_OK } else { output::EXIT_FAIL })
         }

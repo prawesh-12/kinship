@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
+use kinship_plan::door::ENDBR64;
 use kinship_plan::record::{PageEdit, Record};
 use kinship_twin::callfile::{CallFile, CallHeader, write_call_file};
 use kinship_twin::pages::{Page, Put, Source, Tape};
@@ -13,10 +14,9 @@ use kinship_twin::state::{State, Vector};
 use kinship_twin::{Call, Outcome, Returns, Version};
 use serde::{Deserialize, Serialize};
 use virtax_host_module::Control;
-use virtax_vmm::{CatchRequest, CaughtRequest, LetOnRequest, SampleRequest, Trap, caught_answer};
+use virtax_vmm::{CatchRequest, CaughtRequest, LetOnRequest, Trap, caught_answer};
 
 use crate::apply::sha256_hex;
-use crate::atlas;
 use crate::edits;
 use crate::host;
 use crate::library::Card;
@@ -28,6 +28,8 @@ use crate::whereis::Place;
 const LEAST_CALLS: usize = 100;
 /// How many times more stops than judged calls are made, to meet the rare sizes too.
 const MOST_STOPS_FOR_A_CALL: usize = 50;
+/// How long the function may not be called: an agent works on something else at times.
+const NEXT_CALL: Duration = Duration::from_secs(60);
 const LONGEST: Duration = Duration::from_secs(600);
 /// Calls of each kind that are timed.
 const TIMED: usize = 3;
@@ -41,6 +43,15 @@ struct ScoutSource<'a> {
     control: &'a Control,
     region: &'a str,
     size: u64,
+    /// The page of the function's entry, and where in it: the vmm has a breakpoint there meanwhile.
+    entry: (u64, usize),
+}
+
+impl<'a> ScoutSource<'a> {
+    fn new(control: &'a Control, scout: &'a Scout, place: &Place) -> Self {
+        let entry = (place.entry_page, place.entry % 4096);
+        Self { control, region: &scout.region.name, size: place.size, entry }
+    }
 }
 
 impl Source for ScoutSource<'_> {
@@ -48,7 +59,12 @@ impl Source for ScoutSource<'_> {
         if number.saturating_mul(4096) >= self.size {
             return Ok(None);
         }
-        host::page(self.control, self.region, number).map(Some)
+        let mut page = host::page(self.control, self.region, number)?;
+        let (entry, at) = self.entry;
+        if number == entry {
+            page[at..at + ENDBR64.len()].copy_from_slice(&ENDBR64);
+        }
+        Ok(Some(page))
     }
 }
 
@@ -93,36 +109,9 @@ fn returns(card: &Card) -> anyhow::Result<Returns> {
     }
 }
 
-/// The function's address as the scout's programs see it.
-async fn address(scout: &Scout, place: &Place, pid: Option<u32>) -> anyhow::Result<u64> {
-    let lines = atlas::of_family(&place.base, &place.machine).await?;
-    let mut hits: BTreeMap<u64, usize> = lines
-        .iter()
-        .filter(|line| line.page == place.entry_page && pid.is_none_or(|pid| line.pid == Some(pid)))
-        .filter_map(|line| Some((line.address?, 0)))
-        .collect();
-    ensure!(!hits.is_empty(), "no program of the family has the page of {} mapped", place.function.name);
-    if hits.len() > 1 {
-        let mut orders = scout.orders();
-        for _ in 0..100 {
-            for at in orders.sample(SampleRequest {}).await?.into_inner().places {
-                if at.user
-                    && at.page == Some(place.entry_page)
-                    && let Some(count) = hits.get_mut(&(at.address & !4095))
-                {
-                    *count += 1;
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    }
-    let page = hits.iter().max_by_key(|(_, count)| **count).map_or(0, |(address, _)| *address);
-    Ok(page + (place.entry % 4096) as u64)
-}
-
 async fn next_stop(orders: &mut host::Orders) -> anyhow::Result<Option<caught_answer::Held>> {
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(10) {
+    while start.elapsed() < NEXT_CALL {
         if let Some(held) = orders.caught(CaughtRequest {}).await?.into_inner().held {
             return Ok(Some(held));
         }
@@ -137,25 +126,23 @@ async fn each_stop(
     scout: &Scout,
     place: &Place,
     skip: usize,
-    pid: Option<u32>,
     mut each: impl FnMut(State) -> anyhow::Result<bool>,
 ) -> anyhow::Result<()> {
-    let address = address(scout, place, pid).await?;
     let mut orders = scout.orders();
-    let trap = Trap { address, page: place.entry_page };
+    let trap = Trap { page: place.entry_page, offset: (place.entry % 4096) as u32 };
     orders.catch(CatchRequest { trap: Some(trap) }).await.context("the scout cannot be stopped: is our vmm running")?;
     let start = Instant::now();
     let done = async {
         for number in 0.. {
             let Some(held) = next_stop(&mut orders).await? else {
-                ensure!(number > 0, "nobody calls {} within 10 s", place.function.name);
+                ensure!(number > 0, "nobody calls {} within {} s", place.function.name, NEXT_CALL.as_secs());
                 return Ok(());
             };
             let mut enough = start.elapsed() > LONGEST;
             if number >= skip {
                 let state = state_of(&held.processor.context("the vmm gave no state of the caught processor")?);
                 let rip = state.regs()?.rip;
-                ensure!(rip == address, "the scout stands at {rip:#x}, not at the function");
+                ensure!(rip % 4096 == place.entry as u64 % 4096, "the scout stands at {rip:#x}, not at the function");
                 // Judging blocks, and what the scout is asked runs beside it.
                 enough |= tokio::task::block_in_place(|| each(state))?;
             }
@@ -221,10 +208,13 @@ pub fn is_door(edit: &PageEdit) -> bool {
     edit.layer.ends_with(".door")
 }
 
-/// Puts the original's bytes back wherever a door of `function` is open: the old twin always runs the original.
-fn undo(records: &[Record], function: &str, tape: &mut Tape<'_>) -> anyhow::Result<Vec<Put>> {
+/// Puts the original's bytes back wherever a door of the function at `place` is open: the old twin always runs the
+/// original.
+fn undo(records: &[Record], place: &Place, tape: &mut Tape<'_>) -> anyhow::Result<Vec<Put>> {
     let mut puts = Vec::new();
-    let doors = records.iter().filter(|one| one.function.name == function).flat_map(|one| &one.edits);
+    // The same page is another one in another family.
+    let of_it = records.iter().filter(|one| one.function.name == place.function.name && one.parent == place.parent);
+    let doors = of_it.flat_map(|one| &one.edits);
     for edit in doors.filter(|edit| is_door(edit)) {
         let at = edit.offset as usize;
         if let Some(page) = tape.page(edit.page)?
@@ -435,7 +425,7 @@ impl<'a> Judging<'a> {
         let number = self.calls();
         let call = Call { state, memory: self.place.size, number: number as u32 };
         let mut tape = Tape::new(source);
-        let undo = undo(self.records, &self.card.name, &mut tape)?;
+        let undo = undo(self.records, self.place, &mut tape)?;
         let version = |candidate: &Candidate| Version {
             name: candidate.name.clone(),
             puts: undo.iter().chain(&candidate.puts).cloned().collect(),
@@ -606,9 +596,9 @@ pub async fn judge(
     skip: usize,
 ) -> anyhow::Result<Vec<Verdict>> {
     let mut judging = Judging::new(card, place, records, candidates, calls)?;
-    each_stop(scout, place, skip, None, |state| {
+    each_stop(scout, place, skip, |state| {
         if let Some(size) = judging.take(&state)? {
-            let mut source = ScoutSource { control, region: &scout.region.name, size: place.size };
+            let mut source = ScoutSource::new(control, scout, place);
             judging.judge(state, size, &mut source)?;
         }
         Ok(judging.has_enough())
@@ -660,7 +650,6 @@ pub async fn capture(
     scout: &Scout,
     calls: usize,
     skip: usize,
-    pid: Option<u32>,
     keep: bool,
 ) -> anyhow::Result<Vec<f64>> {
     let dir = calls_dir(card);
@@ -673,16 +662,16 @@ pub async fn capture(
     if calls == 0 {
         return Ok(stop_ms);
     }
-    each_stop(scout, place, skip, pid, |state| {
+    each_stop(scout, place, skip, |state| {
         let start = Instant::now();
         let number = stop_ms.len();
         if keep {
-            let mut source = ScoutSource { control, region: &scout.region.name, size: place.size };
+            let mut source = ScoutSource::new(control, scout, place);
             let mut tape = Tape::new(&mut source);
             // A new version needs these two, though the original may not touch the second.
             tape.page(place.entry_page)?;
             tape.page(place.free_page)?;
-            let old = Version { name: "old".into(), puts: undo(records, &card.name, &mut tape)? };
+            let old = Version { name: "old".into(), puts: undo(records, place, &mut tape)? };
             let call = Call { state, memory: place.size, number: number as u32 };
             kinship_twin::judge_on_tape(&call, &mut tape, &old, &[], &kinship_twin::default_limits(), returns)?;
             let header = CallHeader {

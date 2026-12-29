@@ -240,7 +240,9 @@ pub async fn top(control: &Control, asked: &Asked<'_>) -> anyhow::Result<TopRepo
         }
     }
     let programs = atlas::programs(&base);
-    let records = apply::load_all_records()?;
+    // Page numbers mean something in one family only.
+    let under = &regions.get(&machine).context("the machine is gone")?.under;
+    let records: Vec<_> = apply::load_all_records()?.into_iter().filter(|one| under.contains(&one.parent)).collect();
     let mut hits: BTreeMap<u64, usize> = BTreeMap::new();
     for ((page, _), count) in &counts {
         *hits.entry(*page).or_default() += count;

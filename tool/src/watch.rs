@@ -79,7 +79,7 @@ async fn judge(
     skip: usize,
 ) -> anyhow::Result<Verdict> {
     let card = Card::load(&apply::improvement_dir(&record.id).join("card.json"))?;
-    let place = whereis::find(control, &card, records, Some(&record.id), None).await?;
+    let place = whereis::of(control, &card, records, record).await?;
     let shipped = [Candidate::shipped(record)];
     let verdicts = capture::judge(control, &card, &place, records, scout, &shipped, calls, skip).await?;
     verdicts.into_iter().next().context("no verdict")
