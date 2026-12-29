@@ -1,81 +1,92 @@
 #!/bin/bash
-# Verify delivery semantics across sleeping, newly forked, restarted, and point-captured machines.
-# Stops at the first failure. Run after `kinship apply` has created adler32_z-1.
+# Every way a relative can come to an improvement, or lose it: running, asleep, new, restarted worker, new point.
+# Stops at the first thing that is not as it should be. Leaves the improvement at share 100.
+#
+# Usage:
+#   family-check.sh [improvement]    (default: adler32_z-1)
 
 set -euo pipefail
 
-# shellcheck source=/dev/null
-. ~/env
+# shellcheck source=lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-K="${SCRIPT_DIR}/vm/k"
-PROGRESS="${SCRIPT_DIR}/progress.sh"
 ID="${1:-adler32_z-1}"
+KEY="$([[ "$ID" == crc32_z-* ]] && echo crc || echo adler)"
+one="${forks[0]}" two="${forks[1]}" three="${forks[2]}"
+point="$(jq -r .point "$FAMILY")"
+made=() points=()
 
-point_id="$(jq -r .point ~/family.json)"
-frozen_disk="$(jq -r .frozen ~/family.json)"
-net_id="$(jq -r .net ~/family.json)"
-fork1="$(jq -r '.forks[0]' ~/family.json)"
-fork2="$(jq -r '.forks[1]' ~/family.json)"
-fork3="$(jq -r '.forks[2]' ~/family.json)"
+cleanup() {
+    local id
+    for id in "${made[@]}"; do remove "$id"; done
+    for id in "${points[@]}"; do vx point remove "$id" > /dev/null 2>&1; done
+}
+trap cleanup EXIT
 
-echo "1) Withdraw, hibernate fork 1, share 100, wake fork 1"
-"$K" withdraw "$ID"
-vx machine hibernate "$fork1" --wait
-"$K" share "$ID" 100
-vx machine wake "$fork1" --wait
-sleep 2
-vx machine exec "$fork1" -- cat /progress
+only 3
+"$K" withdraw "$ID" > /dev/null
+slow="$(rate "$one" "$KEY")"
+echo "ok  withdrawn: $KEY at $slow MB/s"
 
-echo "2) Create a new fork from the old point (must inherit improvement from birth)"
-copy21="$(vx disk copy "$frozen_disk" --name "check-21-$$" --json | jq -r .id)"
-vx disk wait "$copy21"
-fork21="$(vx machine create "$copy21" --point "$point_id" --name "check-21-$$" --net "eth0=${net_id}" --wait --json | jq -r .id)"
-sleep 2
-vx machine exec "$fork21" -- cat /progress
-vx machine stop "$fork21" --wait
-vx machine remove "$fork21" --disks all
+# new MACHINE WHY: it has the improvement, and is faster for it.
+new() {
+    local now
+    expect "$ID" "$1" has_it
+    layers_once "$ID" "$1"
+    now="$(rate "$1" "$KEY")"
+    [ "$now" -gt $((slow * 3 / 2)) ] || fail "$2: $KEY at $now MB/s, not faster than $slow"
+    right "$1"
+    echo "ok  $2: $KEY at $now MB/s"
+}
 
-echo "3) Hibernate/wake fork 1 twice more and verify no duplicate layers"
+old() {
+    local now
+    expect "$ID" "$1" not_chosen
+    now="$(rate "$1" "$KEY")"
+    [ "$now" -lt $((slow * 3 / 2)) ] || fail "$2: $KEY at $now MB/s, still faster than $slow"
+    right "$1"
+    echo "ok  $2: $KEY at $now MB/s"
+}
+
+before="$(number "$one" total)"
+sleep_now "$one"
+"$K" share "$ID" 100 > /dev/null
+new "$two" "given to a running fork"
+wake "$one"
+new "$one" "given while the fork slept"
+[ "$(number "$one" total)" -gt "$before" ] || fail "$one began its count again"
+
+fork="$(fork_of "$point" "$(jq -r .frozen "$FAMILY")" "check-old-$$")"
+made+=("$fork")
+new "$fork" "a new fork of the old point has it from birth"
+remove "$fork"
+made=()
+
 for _ in 1 2; do
-    vx machine hibernate "$fork1" --wait
-    vx machine wake "$fork1" --wait
+    sleep_now "$one"
+    wake "$one"
 done
-"$K" status "$ID"
+new "$one" "asleep and awake twice more"
 
-echo "4) Restart virtax-worker and wait 15s"
 sudo systemctl restart virtax-worker
-sleep 15
-"$K" status "$ID"
-"$PROGRESS"
+until vx node list > /dev/null 2>&1; do sleep 1; done
+sleep 5
+new "$one" "the worker started again"
 
-echo "5) Hibernate fork 3, withdraw, wake fork 3 (must return to old speed with wrong=0)"
-vx machine hibernate "$fork3" --wait
-"$K" withdraw "$ID"
-vx machine wake "$fork3" --wait
-sleep 2
-vx machine exec "$fork3" -- cat /progress
+now_point="$(vx machine capture "$two" --name "check-point-$$" --json | jq -r .id)"
+points+=("$now_point")
+vx point wait "$now_point" > /dev/null 2>&1
+fork="$(fork_of "$now_point" "$(frozen_disk "$now_point")" "check-new-$$")"
+made+=("$fork")
+new "$fork" "a fork of an improved fork"
 
-echo "6) Share 100 again"
-"$K" share "$ID" 100
+sleep_now "$three"
+"$K" withdraw "$ID" > /dev/null
+old "$fork" "taken from the fork of an improved fork"
+old "$one" "taken from a running fork"
+wake "$three"
+old "$three" "taken while the fork slept"
 
-echo "7) Capture point of improved fork 2 and fork from it"
-pt2="$(vx machine capture "$fork2" --name "check-pt-$$" --json | jq -r .id)"
-vx point wait "$pt2"
-frozen2="$(vx point get "$pt2" --json | jq -r '[.disks[] | select(.name == "boot") | .disk][0] // .disks[0].disk')"
-copy22="$(vx disk copy "$frozen2" --name "check-22-$$" --json | jq -r .id)"
-vx disk wait "$copy22"
-fork22="$(vx machine create "$copy22" --point "$pt2" --name "check-22-$$" --net "eth0=${net_id}" --wait --json | jq -r .id)"
-sleep 2
-vx machine exec "$fork22" -- cat /progress
-
-echo "8) Withdraw, verify fork 22 drops door, restore share 100, clean up"
-"$K" withdraw "$ID"
-sleep 10
-"$K" status "$ID"
-"$K" share "$ID" 100
-vx machine stop "$fork22" --wait
-vx machine remove "$fork22" --disks all
-vx point remove "$pt2"
-
+"$K" share "$ID" 100 > /dev/null
+new "$one" "given again"
 echo "family-check: PASS"

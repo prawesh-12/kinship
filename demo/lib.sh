@@ -1,0 +1,100 @@
+# What the demo's scripts share. Sourced, in the lab VM.
+
+# shellcheck source=/dev/null
+. ~/env
+
+DEMO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+K="$DEMO/vm/k"
+FUNCTIONS="$DEMO/../functions/libz.so.1"
+FAMILY="$HOME/family.json"
+mapfile -t forks < <(jq -r '.forks[]' "$FAMILY")
+
+fail() {
+    echo "FAILED: $*" >&2
+    exit 1
+}
+
+phase() { vx machine get "$1" --json | jq -r '[.. | .phase? // empty][0]'; }
+
+wake() {
+    local id
+    for id in "$@"; do
+        [ "$(phase "$id")" = running ] || vx machine wake "$id" --wait > /dev/null 2>&1 || fail "$id does not wake"
+    done
+}
+
+sleep_now() {
+    local id
+    for id in "$@"; do
+        [ "$(phase "$id")" = hibernated ] || vx machine hibernate "$id" --wait > /dev/null 2>&1 || fail "$id does not hibernate"
+    done
+}
+
+# only N: the first N forks run, all others sleep.
+only() {
+    sleep_now "${forks[@]:$1}"
+    wake "${forks[@]:0:$1}"
+}
+
+# number MACHINE KEY: total, adler, crc, unpack or wrong, as the machine's program says it now.
+number() {
+    timeout 20 vx machine exec "$1" -- cat /progress | tr ' ' '\n' | sed -n "s/^$2=//p"
+}
+
+# rate MACHINE KEY: the middle of five new readings.
+rate() {
+    local _
+    for _ in 1 2 3 4 5; do
+        number "$1" "$2"
+        sleep 1
+    done | sort -n | sed -n 3p
+}
+
+# state ID MACHINE: what the machine's memory has of the improvement.
+state() {
+    "$K" status "$1" --json | jq -r --arg id "$2" '.[0].machines[] | select(.id == $id) | .state'
+}
+
+# expect ID MACHINE STATE: within 10 seconds.
+expect() {
+    local found _
+    for _ in $(seq 20); do
+        found="$(state "$1" "$2")"
+        [ "$found" = "$3" ] && return
+        sleep 0.5
+    done
+    fail "$2 has $1 as '$found', not as '$3'"
+}
+
+# layers_once ID MACHINE: both layers are in the machine's chain once, right above each other.
+layers_once() {
+    "$K" machines --json | jq -e --arg machine "$2" --arg code "kin-$1.code" --arg door "kin-$1.door" '
+        .[] | select(.id == $machine) | .chain
+        | ([.[] | select(. == $code)] | length) == 1 and ([.[] | select(. == $door)] | length) == 1
+          and index($door) > index($code)' > /dev/null || fail "$2 does not have the two layers of $1 once, the door above the code"
+}
+
+right() {
+    local id wrong
+    for id in "$@"; do
+        wrong="$(number "$id" wrong)"
+        [ "$wrong" = 0 ] || fail "$id counted ${wrong:-no answer} wrong results"
+    done
+}
+
+# fork_of POINT DISK NAME: a new machine from a point. Prints its id.
+fork_of() {
+    local copy
+    copy="$(vx disk copy "$2" --name "$3" --json | jq -r .id)"
+    vx disk wait "$copy" > /dev/null 2>&1
+    vx machine create "$copy" --point "$1" --name "$3" --net "eth0=$(jq -r .net "$FAMILY")" --wait --json 2> /dev/null | jq -r .id
+}
+
+frozen_disk() {
+    vx point get "$1" --json | jq -r '([.disks[] | select(.name == "boot")][0] // .disks[0]).disk'
+}
+
+remove() {
+    vx machine stop "$1" --wait > /dev/null 2>&1
+    vx machine remove "$1" --disks all > /dev/null 2>&1
+}

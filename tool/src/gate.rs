@@ -387,14 +387,17 @@ pub fn check(
         Command::new("ld")
             .arg("-T")
             .arg(&flat_ld)
-            .args(["-e", "kinship_new"])
+            .args(["-e", "kinship_new", "--no-warn-rwx-segments"])
             .arg(&obj_path)
             .arg("-o")
             .arg(&elf_path),
     )?;
     if !ok {
-        let preview: String = ld_out.lines().take(20).collect::<Vec<_>>().join("\n");
-        reasons.push(format!("link failed (likely mutable static/global data):\n{preview}"));
+        // What is missing is named already.
+        if reasons.is_empty() {
+            let preview: String = ld_out.lines().take(20).collect::<Vec<_>>().join("\n");
+            reasons.push(format!("link failed (likely mutable static/global data):\n{preview}"));
+        }
         return finish(out_dir, reasons, 0, 0, BTreeSet::new(), room);
     }
 
