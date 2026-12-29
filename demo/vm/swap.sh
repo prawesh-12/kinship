@@ -40,41 +40,38 @@ fi
 
 module_dest="$(cat "${BACKUP_DIR}/module-path")"
 
-sudo systemctl stop virtax-worker virtax-storage
-sleep 2
-if lsmod | grep -q '^virtax_host '; then
-    sudo rmmod virtax_host
-fi
-
 case "$action" in
-    ours)
-        sudo install target/release/virtax-worker target/release/virtax-vmm /usr/local/bin/
-        case "$module_dest" in
-            *.ko.zst)
-                zstd -q -f -19 target/release/virtax_host.ko -o /tmp/virtax_host.ko.zst
-                sudo install -m 644 /tmp/virtax_host.ko.zst "$module_dest"
-                ;;
-            *.ko.xz)
-                xz -c --check=crc32 target/release/virtax_host.ko > /tmp/virtax_host.ko.xz
-                sudo install -m 644 /tmp/virtax_host.ko.xz "$module_dest"
-                ;;
-            *.ko)
-                sudo install -m 644 target/release/virtax_host.ko "$module_dest"
-                ;;
-            *)
-                echo "Error: unsupported module path format: ${module_dest}" >&2
-                exit 1
-                ;;
-        esac
-        ;;
-    release)
-        sudo install "${BACKUP_DIR}/virtax-worker" "${BACKUP_DIR}/virtax-vmm" /usr/local/bin/
-        sudo install -m 644 "${BACKUP_DIR}/module" "$module_dest"
+    ours) from="target/release" module="$REPO_ROOT/target/release/virtax_host.ko" ;;
+    release) from="$BACKUP_DIR" module="${BACKUP_DIR}/module" ;;
+esac
+
+# The module as it is to lie on the disk: our own is packed as the released one was.
+packed="$(mktemp)"
+trap 'rm -f "$packed"' EXIT
+case "$action:$module_dest" in
+    release:*) cp "$module" "$packed" ;;
+    ours:*.ko.zst) zstd -q -f -19 "$module" -o "$packed" ;;
+    ours:*.ko.xz) xz -c --check=crc32 "$module" > "$packed" ;;
+    ours:*.ko) cp "$module" "$packed" ;;
+    *)
+        echo "Error: unsupported module path format: ${module_dest}" >&2
+        exit 1
         ;;
 esac
 
-sudo depmod
-sudo update-initramfs -u -k "$(uname -r)"
+sudo systemctl stop virtax-worker virtax-storage
+sleep 2
+sudo install "$from/virtax-worker" "$from/virtax-vmm" /usr/local/bin/
+
+if ! cmp -s "$packed" "$module_dest"; then
+    if lsmod | grep -q '^virtax_host '; then
+        sudo rmmod virtax_host
+    fi
+    sudo install -m 644 "$packed" "$module_dest"
+    sudo depmod
+    sudo update-initramfs -u -k "$(uname -r)"
+fi
+
 sudo systemctl start virtax-storage virtax-worker
 sleep 5
 
