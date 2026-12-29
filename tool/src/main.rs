@@ -119,7 +119,7 @@ enum Command {
         new_c: PathBuf,
         #[arg(short, long)]
         out: PathBuf,
-        #[arg(long, default_value_t = 1900)]
+        #[arg(long, default_value_t = 4096)]
         room: usize,
         #[arg(long)]
         cpu_flags: Option<String>,

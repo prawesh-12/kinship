@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, anyhow, bail, ensure};
 use kinship_plan::record::{self, Record};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -307,6 +307,27 @@ pub fn resting_on(records: &[Record], id: &str) -> Vec<String> {
     found
 }
 
+/// Waits until no running machine has a door of `ids`, and mends those that have a copy of their own. Gives what is open
+/// still.
+async fn close(control: &Control, records: &[Record], ids: &[String]) -> anyhow::Result<Vec<String>> {
+    // The worker takes a door out in a moment. Where a machine has its own copy of the page only `fix` can.
+    for id in ids {
+        wait_settled(control, id, Duration::from_secs(1))?;
+        status::fix(control, records, id).await?;
+    }
+    for id in ids {
+        wait_settled(control, id, Duration::from_secs(30))?;
+    }
+    let mut left = Vec::new();
+    for id in ids {
+        status::fix(control, records, id).await?;
+        let found = status::inspect(control, records, Some(id))?;
+        let open = found.iter().flat_map(|one| &one.machines).filter(|one| one.state == "going_out");
+        left.extend(open.map(|machine| format!("{} on {}", id, machine.id)));
+    }
+    Ok(left)
+}
+
 /// Withdraws an improvement and every one that rests on it, and waits until no running machine has a door of them.
 /// Gives those that were open. An error means that a machine still has a door.
 pub async fn withdraw(control: &Control, id: &str) -> anyhow::Result<Vec<String>> {
@@ -316,30 +337,23 @@ pub async fn withdraw(control: &Control, id: &str) -> anyhow::Result<Vec<String>
         bail!("unknown improvement id: {id}");
     }
     let all = resting_on(&records, id);
-    let mut withdrawn = Vec::new();
-    // All records first: from here on the worker takes the doors out, whatever happens to this command.
+    let withdrawn = records.iter().filter(|one| all.contains(&one.id) && one.share > 0).map(|one| one.id.clone()).collect();
+    // From here on the worker takes the doors out, whatever happens to this command.
+    record::withdraw_now(Path::new(RECORDS), &all)?;
     for record in records.iter_mut().filter(|one| all.contains(&one.id)) {
-        if record.share > 0 {
-            withdrawn.push(record.id.clone());
-        }
         record.share = 0;
-        record::keep(Path::new(RECORDS), record)?;
     }
-    // The worker takes a door out in a moment. Where a machine has its own copy of the page only `fix` can.
-    for id in &all {
-        wait_settled(control, id, Duration::from_secs(1))?;
-        status::fix(control, &records, id).await?;
+    let kept: Vec<Record> = records.iter().filter(|one| all.contains(&one.id)).cloned().collect();
+    // The disk may take its time meanwhile.
+    let keeping = std::thread::spawn(move || kept.iter().try_for_each(|one| record::keep(Path::new(RECORDS), one)));
+    let start = Instant::now();
+    let closed = close(control, &records, &all).await;
+    let took = start.elapsed();
+    keeping.join().map_err(|_| anyhow!("writing the records panicked"))?.context("the doors close, but the records do not say so yet")?;
+    if start.elapsed() > Duration::from_secs(1) {
+        eprintln!("{id}: the doors were closed after {:.1} s, and the disk had it after {:.1} s", took.as_secs_f64(), start.elapsed().as_secs_f64());
     }
-    for id in &all {
-        wait_settled(control, id, Duration::from_secs(30))?;
-    }
-    let mut left = Vec::new();
-    for id in &all {
-        status::fix(control, &records, id).await?;
-        let found = status::inspect(control, &records, Some(id))?;
-        let open = found.iter().flat_map(|one| &one.machines).filter(|one| one.state == "going_out");
-        left.extend(open.map(|machine| format!("{} on {}", id, machine.id)));
-    }
+    let left = closed?;
     ensure!(left.is_empty(), "the share is 0, but a door is still open: {}. Does virtax-worker run?", left.join(", "));
     Ok(withdrawn)
 }
