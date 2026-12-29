@@ -27,11 +27,16 @@ use crate::whereis::Place;
 const LEAST_CALLS: usize = 100;
 /// How many times more stops than judged calls are made, to meet the rare sizes too.
 const MOST_STOPS_FOR_A_CALL: usize = 50;
+/// Of the calls of a function without a size one in so many is judged, by chance: a row of calls is all of one kind, such
+/// as the beginning of one file.
+const ONE_IN: usize = 20;
 /// How long the function may not be called: an agent works on something else at times.
 const NEXT_CALL: Duration = Duration::from_secs(60);
 const LONGEST: Duration = Duration::from_secs(600);
 /// Calls of each kind that are timed.
 const TIMED: usize = 3;
+/// The same for a function without a size, whose calls may take ten times as long as others.
+const TIMED_WITHOUT_SIZE: usize = 30;
 /// Nanoseconds that a call may lose: the jump through the door costs about one, whatever the new code does.
 const DOOR_COST: f64 = 2.0;
 /// Bytes at the end of the free place that the timing loop needs: it is never given to new code.
@@ -79,10 +84,13 @@ fn state_of(processor: &virtax_vmm::proto::saved::Processor) -> State {
     }
 }
 
+/// The kind of every call of a function without a size.
+const ANY: &str = "any";
+
 /// The kind a call is of, by its size: verdicts must rest on small and large calls alike.
 pub fn kind(size: Option<u64>) -> &'static str {
     match size {
-        None => "any",
+        None => ANY,
         Some(0) => "0",
         Some(1..=15) => "1-15",
         Some(16..=255) => "16-255",
@@ -501,7 +509,8 @@ impl<'a> Judging<'a> {
     ) -> anyhow::Result<()> {
         let kind = kind(size);
         let timed = self.found[0].times.get(kind).map_or(0, Vec::len);
-        if self.candidates.is_empty() || !self.card.repeatable || self.card.arguments > 5 || timed >= TIMED {
+        let enough = if size.is_some() { TIMED } else { TIMED_WITHOUT_SIZE };
+        if self.candidates.is_empty() || !self.card.repeatable || self.card.arguments > 5 || timed >= enough {
             return Ok(());
         }
         let offset = 4096 - LOOP_ROOM;
@@ -570,6 +579,10 @@ impl<'a> Judging<'a> {
     }
 }
 
+fn mean(calls: &[(u64, f64, f64)], of: impl Fn(&(u64, f64, f64)) -> f64) -> f64 {
+    calls.iter().map(of).sum::<f64>() / calls.len() as f64
+}
+
 /// The middle one of each kind's timed calls, and what they come to.
 fn speeds(
     times: BTreeMap<&'static str, Vec<(u64, f64, f64)>>,
@@ -580,7 +593,11 @@ fn speeds(
     let mut ratios = Vec::new();
     for (kind, mut calls) in times {
         calls.sort_by(|a, b| (a.1 / a.2).total_cmp(&(b.1 / b.2)));
-        let (size, old, new) = calls[calls.len() / 2];
+        let (size, old, new) = match kind {
+            // Of all of them together: what counts is the time they take, and most of it goes to a few long ones.
+            ANY => (0, mean(&calls, |call| call.1), mean(&calls, |call| call.2)),
+            _ => calls[calls.len() / 2],
+        };
         nanoseconds.old.push((size, old));
         nanoseconds.new.push((size, new));
         ratios.push((size, old / new, seen.get(kind).copied().unwrap_or(0) * 20 >= all));
@@ -611,6 +628,9 @@ pub async fn judge(
 ) -> anyhow::Result<Vec<Verdict>> {
     let mut judging = Judging::new(card, place, records, candidates, calls)?;
     each_stop(scout, place, skip, |state| {
+        if card.size_argument.is_none() && host::random(ONE_IN) > 0 {
+            return Ok(false);
+        }
         if let Some(size) = judging.take(&state)? {
             let mut source = ScoutSource::new(control, scout, place);
             judging.judge(state, size, &mut source)?;

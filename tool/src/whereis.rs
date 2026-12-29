@@ -130,7 +130,10 @@ async fn find_in(
     let machines = host::machines()?;
     let region = machines.get(machine).with_context(|| format!("machine {machine} does not run on this server"))?;
 
-    let lib = Library::parse(vx::file(machine, &card.file)?)?;
+    let base = host::base_layer(region).context("the machine stands on no shared layer: it is no fork")?.to_string();
+    let lines = atlas::of_family(&base, machine).await?;
+    let theirs: Vec<&Record> = records.iter().filter(|one| region.under.contains(&one.parent)).collect();
+    let lib = Library::parse(as_shipped(vx::file(machine, &card.file)?, card, &lines, &theirs))?;
     ensure!(
         card.build_id.as_ref().is_none_or(|wanted| *wanted == lib.build_id),
         "the card of {} is about another build of {}, and not {}",
@@ -144,8 +147,6 @@ async fn find_in(
     let end = lib.code.size as usize;
     let (entry_start, free_start) = (entry / 4096 * 4096, end.saturating_sub(1) / 4096 * 4096);
 
-    let base = host::base_layer(region).context("the machine stands on no shared layer: it is no fork")?.to_string();
-    let lines = atlas::of_family(&base, machine).await?;
     let page_of = |start: usize| -> anyhow::Result<u64> {
         let offset = lib.code.file + start as u64;
         let line = lines
@@ -176,13 +177,13 @@ async fn find_in(
         }
     }
 
-    let theirs: Vec<String> = region.under.iter().filter(|layer| !layer.starts_with("kin-")).cloned().collect();
-    let at = parent(control, &theirs, &pages.values().copied().collect::<Vec<_>>())?;
-    let parent = theirs[at].clone();
+    let layers: Vec<String> = region.under.iter().filter(|layer| !layer.starts_with("kin-")).cloned().collect();
+    let at = parent(control, &layers, &pages.values().copied().collect::<Vec<_>>())?;
+    let parent = layers[at].clone();
     let of_parent: Vec<&Record> = records.iter().filter(|one| one.parent == parent).collect();
     let replaces = replaces.or_else(|| newest_open(&of_parent, card));
     let improvements: Vec<plan::Improvement> = of_parent.iter().map(|one| (*one).clone().into()).collect();
-    let family = plan::below(&theirs[..=at], &improvements, replaces);
+    let family = plan::below(&layers[..=at], &improvements, replaces);
 
     // Where no improvement changed anything, the pages must be the library's, and the machine's own what its family has.
     let changed = |page: u64, offset: usize| {
@@ -244,6 +245,23 @@ async fn find_in(
     })
 }
 
+/// The library file as it was shipped. A machine reads its files out of the memory that improvements change, so what it
+/// gives has their doors in it.
+fn as_shipped(mut file: Vec<u8>, card: &Card, lines: &[atlas::Line], records: &[&Record]) -> Vec<u8> {
+    let mut newest_first = records.to_vec();
+    newest_first.sort_by_key(|one| std::cmp::Reverse(one.order));
+    for edit in newest_first.iter().flat_map(|one| one.edits.iter().chain(&one.stones)) {
+        let line = lines.iter().find(|line| line.page == edit.page && card.is_file(&line.file));
+        let at = line.map(|line| line.offset as usize + edit.offset as usize);
+        if let Some(there) = at.and_then(|at| file.get_mut(at..at + edit.new.len()))
+            && *there == edit.new[..]
+        {
+            there.copy_from_slice(&edit.old);
+        }
+    }
+    file
+}
+
 /// The names of all functions that have a card for the library of `card`, and its own.
 fn cards(card: &Card) -> anyhow::Result<BTreeSet<String>> {
     let mut names = BTreeSet::from([card.name.clone()]);
@@ -269,4 +287,42 @@ fn parent(control: &Control, chain: &[String], pages: &[u64]) -> anyhow::Result<
         }
     }
     bail!("no shared layer has the library's pages: this machine shares them with no other")
+}
+
+#[cfg(test)]
+mod tests {
+    use kinship_plan::record::PageEdit;
+
+    use super::*;
+
+    #[test]
+    fn a_file_read_from_an_improved_machine_is_brought_back_to_what_was_shipped() {
+        let card: Card = serde_json::from_value(serde_json::json!({
+            "file": "/lib/a.so.1", "name": "f", "signature": "", "arguments": 0, "returns": "nothing", "repeatable": true, "about": "",
+        }))
+        .unwrap();
+        let lines = atlas::parse("70 4096 1 0x1000 pinned /lib/a.so.1.2\n71 4096 1 0x9000 pinned /lib/b.so\n");
+        let edit = |page, offset, old: &[u8], new: &[u8]| PageEdit { layer: "l.door".into(), page, offset, old: old.into(), new: new.into() };
+        let record = |order, edits| Record {
+            id: format!("f-{order}"),
+            function: RecFunction { file: "/lib/a.so.1".into(), name: "f".into(), build_id: String::new() },
+            parent: "p".into(),
+            size: 0,
+            layers: vec![],
+            share: 100,
+            order,
+            rests_on: vec![],
+            replaces: None,
+            edits,
+            stones: vec![],
+            author: String::new(),
+        };
+        // The second lies over the first, and one of another library has the same place in its page.
+        let first = record(1, vec![edit(70, 5, b"abc", b"ABC"), edit(71, 5, b"---", b"!!!")]);
+        let second = record(2, vec![edit(70, 6, b"BC", b"xy")]);
+        let mut file = vec![0; 2 * 4096];
+        file[4096 + 5..4096 + 8].copy_from_slice(b"Axy");
+        let shipped = as_shipped(file, &card, &lines, &[&first, &second]);
+        assert_eq!(&shipped[4096 + 5..4096 + 8], b"abc");
+    }
 }
