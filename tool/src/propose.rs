@@ -18,7 +18,6 @@ use crate::host::{self, TRIES};
 use crate::library::Card;
 use crate::output::CannotJudge;
 use crate::scout::{self, Origin, Scout};
-use crate::vx;
 use crate::whereis::{self, Place};
 
 const TASK_TEMPLATE: &str = include_str!("task.txt");
@@ -48,14 +47,6 @@ fn code_in(answer: &str) -> String {
         return answer.to_string();
     }
     lines.take_while(|line| !line.trim_start().starts_with("```")).map(|line| format!("{line}\n")).collect()
-}
-
-/// What the family's processors can do, as the machines' Linux says it.
-fn cpu_flags(scout: &Scout) -> anyhow::Result<BTreeSet<String>> {
-    let answer = vx::inside(&scout.machine, &["grep", "-m1", "^flags", "/proc/cpuinfo"])?;
-    let answer = String::from_utf8_lossy(&answer);
-    let (_, flags) = answer.split_once(':').context("the scout's /proc/cpuinfo has no flags")?;
-    Ok(flags.split_whitespace().map(String::from).collect())
 }
 
 fn sizes(seen: &BTreeMap<String, usize>) -> String {
@@ -192,7 +183,7 @@ pub async fn propose(
     let room = door::room(&place.code, place.end, 1).map_or(0, |free| (4096 - free % 4096).min(asked.room));
 
     let scout = scout::get(Origin::FamilyOf(&place.machine)).await?;
-    let flags = cpu_flags(&scout)?;
+    let flags = scout::cpu_flags(&scout)?;
     let own_check = gate::own_check(card_path);
     let trying = Loop { control, card, place, records, scout, flags, room, own_check };
 

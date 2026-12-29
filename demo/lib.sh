@@ -79,10 +79,12 @@ expect() {
 
 # layers_once ID MACHINE: both layers are in the machine's chain once, right above each other.
 layers_once() {
-    "$K" machines --json | jq -e --arg machine "$2" --arg code "kin-$1.code" --arg door "kin-$1.door" '
-        .[] | select(.id == $machine) | .chain
-        | ([.[] | select(. == $code)] | length) == 1 and ([.[] | select(. == $door)] | length) == 1
-          and index($door) > index($code)' > /dev/null || fail "$2 does not have the two layers of $1 once, the door above the code"
+    local chain
+    chain="$("$K" machines --json | jq -c --arg machine "$2" '.[] | select(.id == $machine) | .chain')"
+    jq -e --arg code "kin-$1.code" --arg door "kin-$1.door" '
+        ([.[] | select(. == $code)] | length) == 1 and ([.[] | select(. == $door)] | length) == 1
+          and index($door) > index($code)' <<< "$chain" > /dev/null \
+        || fail "$2 does not have the two layers of $1 once, the door above the code: $chain"
 }
 
 right() {

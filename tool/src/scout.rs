@@ -1,6 +1,6 @@
 //! Throwaway egress-blocked scout forks used for `atlas`, capture, and judging.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -355,6 +355,14 @@ pub fn remove_all() -> anyhow::Result<usize> {
         }
     }
     Ok(scouts.len())
+}
+
+/// What the family's processors can do, as the machines' Linux says it.
+pub fn cpu_flags(scout: &Scout) -> anyhow::Result<BTreeSet<String>> {
+    let answer = vx::inside(&scout.machine, &["grep", "-m1", "^flags", "/proc/cpuinfo"])?;
+    let answer = String::from_utf8_lossy(&answer);
+    let (_, flags) = answer.split_once(':').context("the scout's /proc/cpuinfo has no flags")?;
+    Ok(flags.split_whitespace().map(String::from).collect())
 }
 
 #[cfg(test)]

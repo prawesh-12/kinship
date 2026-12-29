@@ -2,7 +2,7 @@
 
 use anyhow::Context;
 use kinship_plan::plan;
-use kinship_plan::record::{PageEdit, Record};
+use kinship_plan::record::{self, PageEdit, Record};
 use serde::Serialize;
 use virtax_host_module::Control;
 use virtax_vmm::{MendRequest, mend_request};
@@ -91,9 +91,11 @@ fn doors(record: &Record) -> impl Iterator<Item = &PageEdit> {
     record.edits.iter().filter(|edit| is_door(edit))
 }
 
-/// Whether `machine` should have `record`: it is chosen, and for all that this one rests on, too.
+/// Whether `machine` should have `record`: it is chosen, for all that this one rests on, too, and this server's
+/// processor can run the code.
 pub fn should_have(records: &[Record], record: &Record, machine: &str) -> bool {
     plan::chosen(&record.clone().into(), machine)
+        && record.lacks(record::processor()).is_empty()
         && record.rests_on.iter().all(|id| {
             records.iter().find(|one| one.id == *id).is_some_and(|lower| should_have(records, lower, machine))
         })

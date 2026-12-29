@@ -7,11 +7,13 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use iced_x86::{CpuidFeature, Decoder, DecoderOptions, FlowControl, Mnemonic, OpKind, Register};
 use kinship_plan::door;
 use object::{Object, ObjectSection, ObjectSymbol, RelocationFlags, SectionKind, SymbolKind};
 use serde::{Deserialize, Serialize};
+
+use crate::apply::sha256_hex;
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_ALIGN: u64 = kinship_plan::door::ALIGNED as u64;
@@ -27,6 +29,19 @@ pub struct GateReport {
     pub code_bytes: usize,
     pub needs: Vec<String>,
     pub room: usize,
+    /// Of `new.bin`: what this says is about that code only.
+    #[serde(default)]
+    pub sha256: String,
+}
+
+/// What the code in `new_bin` needs of a processor, from the gate's report beside it.
+pub fn needs(new_bin: &Path) -> anyhow::Result<Vec<String>> {
+    let file = new_bin.with_file_name("gate.json");
+    let raw = fs::read(&file).with_context(|| format!("{}: the gate must have seen the code", file.display()))?;
+    let report: GateReport = serde_json::from_slice(&raw).with_context(|| format!("parsing {}", file.display()))?;
+    let code = fs::read(new_bin).with_context(|| format!("reading {}", new_bin.display()))?;
+    ensure!(report.sha256 == sha256_hex(&code), "{} is about other code: run the gate again", file.display());
+    Ok(report.needs)
 }
 
 fn guest_file(name: &str) -> anyhow::Result<PathBuf> {
@@ -541,6 +556,7 @@ fn finish(
         code_bytes,
         needs: needs.into_iter().collect(),
         room,
+        sha256: fs::read(out_dir.join("new.bin")).map(|code| sha256_hex(&code)).unwrap_or_default(),
     };
     fs::write(
         out_dir.join("gate.json"),

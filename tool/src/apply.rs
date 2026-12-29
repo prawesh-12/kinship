@@ -12,6 +12,7 @@ use virtax_host_module::Control;
 
 use crate::capture::{SAVED, is_door};
 use crate::edits;
+use crate::gate;
 use crate::host::{self, IMPROVEMENTS, RECORDS};
 use crate::layers;
 use crate::library::Card;
@@ -120,6 +121,8 @@ pub async fn apply(
     let new_code = fs::read(code_bin)
         .with_context(|| format!("reading code binary {}", code_bin.display()))?;
 
+    let needs = gate::needs(code_bin)?;
+
     let verdict_raw = if let Some(vp) = verdict_path {
         Some(vouched(vp, &sha256_hex(&new_code))?)
     } else if unjudged {
@@ -188,8 +191,11 @@ pub async fn apply(
         rests_on: rests_on.clone(),
         edits: all_edits,
         stones,
+        needs,
         author: author.to_string(),
     };
+    let lacks = rec.lacks(record::processor());
+    ensure!(lacks.is_empty(), "this server's processor has no {}, which the code needs", lacks.join(", "));
 
     // 1. Reserve names with share 0 before building layers.
     let records_dir = Path::new(RECORDS);
@@ -220,6 +226,7 @@ pub async fn apply(
     let dir = improvement_dir(&id);
     fs::create_dir_all(&dir)?;
     fs::write(dir.join("new.bin"), &new_code)?;
+    fs::copy(code_bin.with_file_name("gate.json"), dir.join("gate.json"))?;
     fs::write(dir.join("card.json"), serde_json::to_vec_pretty(card)?)?;
     fs::write(dir.join("author.txt"), format!("{author}\n"))?;
     if let Some(raw) = verdict_raw {

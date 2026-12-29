@@ -1,5 +1,5 @@
 //! The record of one improvement: a small JSON file that the `kinship` tool writes and the worker reads.
-use std::{fs, io, path::Path};
+use std::{collections::BTreeSet, fs, io, path::Path, sync::OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +31,9 @@ pub struct Record {
     /// nothing for a program.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stones: Vec<PageEdit>,
+    /// What the new code needs of a processor, by Linux's names. A server that lacks one gives it to no machine.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
     /// Who wrote the new code: a model's name or a person's word for themselves.
     #[serde(default)]
     pub author: String,
@@ -52,6 +55,26 @@ pub struct PageEdit {
     pub offset: u32,
     pub old: Vec<u8>,
     pub new: Vec<u8>,
+}
+
+impl Record {
+    /// What the new code needs and `processor` does not have.
+    pub fn lacks(&self, processor: &BTreeSet<String>) -> Vec<&str> {
+        self.needs.iter().filter(|need| !processor.contains(*need)).map(String::as_str).collect()
+    }
+}
+
+/// What every processor of this server has, as Linux names it. Nothing, when that cannot be read: then only code that
+/// needs nothing is given out.
+pub fn processor() -> &'static BTreeSet<String> {
+    static HERE: OnceLock<BTreeSet<String>> = OnceLock::new();
+    HERE.get_or_init(|| in_all(&fs::read_to_string("/proc/cpuinfo").unwrap_or_default()))
+}
+
+fn in_all(cpuinfo: &str) -> BTreeSet<String> {
+    let flags = cpuinfo.lines().filter(|line| line.starts_with("flags")).filter_map(|line| line.split_once(':'));
+    let each = flags.map(|(_, flags)| flags.split_whitespace().map(String::from).collect::<BTreeSet<_>>());
+    each.reduce(|all, one| all.intersection(&one).cloned().collect()).unwrap_or_default()
 }
 
 impl From<Record> for Improvement {
@@ -106,6 +129,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_what_every_processor_has_counts() {
+        let cpuinfo = "flags\t\t: fpu avx2 sha_ni\nvmx flags\t: avx2 other\n\nflags\t\t: fpu avx2\n";
+        assert_eq!(in_all(cpuinfo).into_iter().collect::<Vec<_>>(), ["avx2", "fpu"]);
+        assert!(in_all("").is_empty());
+    }
+
+    #[test]
     fn a_kept_record_is_read_back_and_a_broken_one_is_told_not_fatal() {
         let directory = std::env::temp_dir().join(format!("kinship-records-{}", std::process::id()));
         assert_eq!(all(&directory).unwrap(), (vec![], vec![]));
@@ -121,6 +151,7 @@ mod tests {
             replaces: None,
             edits: vec![PageEdit { layer: "door".into(), page: 7, offset: 16, old: vec![0xf3, 0x0f], new: vec![0xeb, 0x10] }],
             stones: vec![],
+            needs: vec!["avx2".into()],
             author: "a person".into(),
         };
         assert_eq!(rests_on(std::slice::from_ref(&record), &[7, 9], None), ["adler-1"]);

@@ -14,6 +14,7 @@ use virtax_host_module::Control;
 use crate::apply;
 use crate::atlas;
 use crate::capture::{self, Candidate};
+use crate::gate;
 use crate::host::{self, SPREAD};
 use crate::library::{self, Card};
 use crate::output;
@@ -128,10 +129,14 @@ async fn give(
     let dir = PathBuf::from(SPREAD).join(&record.id).join(base).join(file.replace('/', "_"));
     host::make_state_dir()?;
     fs::create_dir_all(&dir)?;
-    for name in ["new.bin", "author.txt"] {
+    for name in ["new.bin", "gate.json", "author.txt"] {
         fs::copy(from.join(name), dir.join(name)).with_context(|| format!("copying {name} of {}", record.id))?;
     }
     let scout = scout::get(Origin::FamilyOf(machine)).await?;
+    // The code might run here all the same. But virtax may move such a machine to a server that lacks it.
+    let shown = scout::cpu_flags(&scout)?;
+    let hidden: Vec<String> = gate::needs(&dir.join("new.bin"))?.into_iter().filter(|need| !shown.contains(need)).collect();
+    ensure!(hidden.is_empty(), "its machines are not shown {}, which the code needs", hidden.join(", "));
     let candidates = [Candidate::new(&place, &dir.join("new.bin"))?];
     let verdicts = capture::judge(control, &card, &place, &records, &scout, &candidates, plan.calls, 0).await;
     drop(scout);

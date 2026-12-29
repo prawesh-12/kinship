@@ -39,7 +39,7 @@ if [ ! -f cluster.toml ]; then
         -e "s/192\.0\.2\.10/${address}/g" \
         -e "s/^ssh = .*/ssh = \"$(id -un)@${address}\"/" \
         -e "s/^outside = .*/outside = \"${outside}\"/" \
-        -e 's/^size = .*/size = "20GiB"/' \
+        -e 's/^size = .*/size = "64GiB"/' \
         cluster.toml
 fi
 sed -i "s/^version = .*/version = \"${VERSION}\"/" cluster.toml

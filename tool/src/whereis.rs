@@ -315,6 +315,7 @@ mod tests {
             replaces: None,
             edits,
             stones: vec![],
+            needs: Vec::new(),
             author: String::new(),
         };
         // The second lies over the first, and one of another library has the same place in its page.
