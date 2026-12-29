@@ -1,0 +1,10 @@
+{
+  "file": "/usr/bin/git",
+  "name": "at_374dc0",
+  "signature": "void kinship_new(SHA1_CTX *ctx, const uint32_t block[16])",
+  "arguments": 2,
+  "returns": "nothing",
+  "repeatable": true,
+  "build_id": "d3527f4b74f95cea42acac582dcf3b7b1e60eb64",
+  "about": "sha1_process of the SHA-1 with collision detection (sha1dc) that git 2.53.0 runs over all it stores and checks: one 64-byte block of big-endian words, which may be unaligned. It takes ihv through the 80 steps, and leaves in ctx: ihv, ihv1 (ihv as it was), m1 (all 80 expanded words), and states[58] and states[65], with the five variables in the order that the source stores them. If detect_coll is set, it asks ubc_check whether the block could belong to a known collision attack. That is so for few blocks: only then the costly rest follows, which also writes m2 and ihv2 and may set found_collision. Hand exactly those blocks to kinship_old, with ihv untouched. Never miss one: this check is why git uses this code. ubc_check needs only m1, so it can come first."
+}
