@@ -210,6 +210,9 @@ enum Command {
         /// Run inside every machine that has a new version, while it is rolled out; must end with 0
         #[arg(long)]
         check: Option<String>,
+        /// Offer each improvement to every other family here, too
+        #[arg(long)]
+        spread: bool,
     },
 
     /// Sample all relatives in a family and rank hot library functions
@@ -617,11 +620,12 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             room,
             author,
             check,
+            spread,
         } => {
             let control = open_control()?;
             let asked = Asked { command: &with, author: author.as_deref(), tries, calls, best: false, room, go_on: false };
             let plan = Plan { steps: &[5, 25, 100], minutes: 1, check: check.as_deref(), calls, unjudged: false, machine: None };
-            let improved = kinship::cycle::cycle(&control, &asked, &plan, rounds, min_share, json).await?;
+            let improved = kinship::cycle::cycle(&control, &asked, &plan, rounds, min_share, spread, json).await?;
             Ok(if improved == rounds { output::EXIT_OK } else { output::EXIT_FAIL })
         }
         Command::Top {

@@ -1,9 +1,10 @@
-//! The whole loop in one command: observe -> propose -> rollout. Every decision is made by the single commands.
+//! The whole loop in one command: observe -> propose -> rollout -> spread -> judge again. Every decision is made by the
+//! single commands.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use serde_json::json;
 use virtax_host_module::Control;
 
@@ -11,6 +12,7 @@ use crate::library::Card;
 use crate::observe::{self, Improve, TopLine};
 use crate::propose::{self, Asked};
 use crate::rollout::{self, Plan};
+use crate::{output, spread, watch};
 
 /// The folder with what is known about each function.
 pub fn functions() -> PathBuf {
@@ -39,16 +41,20 @@ fn card_for(line: &TopLine) -> anyhow::Result<Option<(PathBuf, Card)>> {
     Ok(all_cards()?.into_iter().find(|(_, card)| Some(&card.name) == line.function.as_ref() && card.is_file(&line.file)))
 }
 
-/// Up to `rounds` improvements, each of the function that is hottest by then. Gives how many there were.
+/// Up to `rounds` improvements, each of the function that is hottest by then, and offered to the other families too when
+/// `to_all`. Gives how many there were.
+#[allow(clippy::too_many_arguments)]
 pub async fn cycle(
     control: &Control,
     asked: &Asked<'_>,
     plan: &Plan<'_>,
     rounds: usize,
     min_share: f64,
+    to_all: bool,
     json: bool,
 ) -> anyhow::Result<usize> {
     let mut improved = 0;
+    let mut given = Vec::new();
     for round in 1..=rounds {
         let tell = |stage: &str, function: Option<&str>, result: &str| {
             if json {
@@ -84,6 +90,13 @@ pub async fn cycle(
                 Ok(id) => {
                     tell("rollout", function, &format!("{id} is at 100"));
                     improved += 1;
+                    given.push(id.clone());
+                    if to_all {
+                        for family in spread::spread(control, &id, plan).await? {
+                            tell("spread", function, &format!("{} in the family {}: {}", family.file, family.base, family.result));
+                            given.extend(family.id);
+                        }
+                    }
                     break;
                 }
                 Err(why) => tell("rollout", function, &format!("{why:#}")),
@@ -92,6 +105,11 @@ pub async fn cycle(
         if improved == before {
             break;
         }
+    }
+    if !given.is_empty() {
+        // Says of each what it finds, and withdraws one that differs.
+        let code = watch::once(control, &given, plan.calls, json).await?;
+        ensure!(code == output::EXIT_OK, "judging again what was given out ended with {code}");
     }
     let watched = Command::new("systemctl").args(["is-active", "--quiet", "kinship-watch"]).status();
     if improved > 0 && !watched.is_ok_and(|status| status.success()) {

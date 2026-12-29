@@ -6,6 +6,9 @@
 #   LAB     Directory for VM files (default: ~/kinship/vm)
 #   CPUS    Number of vCPUs (default: 6)
 #   MEMORY  RAM size (default: 8G)
+#   DISK    Disk size on the first run (default: 50G)
+#   PORT    Port on this computer that leads to the VM's SSH (default: 2222)
+#   LAN     listen or connect: a second network card, on a cable to the VM with the other word (default: none)
 
 set -euo pipefail
 
@@ -13,10 +16,10 @@ VM_DIR="${LAB:-$HOME/kinship/vm}"
 IMAGE_NAME="ubuntu-26.04-server-cloudimg-amd64.img"
 IMAGE_URL="https://cloud-images.ubuntu.com/releases/26.04/release/${IMAGE_NAME}"
 DISK_FILE="disk.qcow2"
-DISK_SIZE="50G"
+DISK_SIZE="${DISK:-50G}"
 PID_FILE="pid"
-SSH_PORT="2222"
-SEED_PORT="8901"
+SSH_PORT="${PORT:-2222}"
+SEED_PORT="$((SSH_PORT + 6679))"
 
 mkdir -p "$VM_DIR"
 cd "$VM_DIR"
@@ -68,6 +71,12 @@ Host kin
   ServerAliveInterval 15
 EOF
 
+lan_args=()
+if [ -n "${LAN:-}" ]; then
+    lan_args=(-netdev "socket,id=lan,${LAN}=127.0.0.1:8903"
+        -device "virtio-net-pci,netdev=lan,mac=52:54:00:4b:49:$([ "$LAN" = listen ] && echo 01 || echo 02)")
+fi
+
 qemu-system-x86_64 \
     -machine q35,accel=kvm \
     -cpu host \
@@ -75,6 +84,7 @@ qemu-system-x86_64 \
     -m "${MEMORY:-8G}" \
     -drive "file=${DISK_FILE},if=virtio,discard=unmap" \
     -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22" \
+    "${lan_args[@]}" \
     "${seed_args[@]}" \
     -display none \
     -serial file:console.log \
