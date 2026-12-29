@@ -8,6 +8,10 @@
 //! 2. A filler before another function, with a *stepping stone* in it: a jump back into the original function's body.
 //!    The door only changes where it leads. It is laid with the first improvement of its page, below every door there,
 //!    and never taken out ([`stones`]).
+//!
+//! An internal function begins with real work, which cannot be replaced safely. But those who use it do so by a plain
+//! `call`, one instruction that says where to. There the door is at each of these calls ([`redirect_calls`]). A call
+//! that is not known goes on to the original.
 
 const PAGE: usize = 4096;
 /// `endbr64`, which does nothing in a program: every function begins with it that can have a door.
@@ -28,6 +32,8 @@ pub enum NoDoor {
     /// No five unused bytes lie near enough, in the same page, or the first improvement of this page laid no stepping
     /// stone for this function.
     NoPaddingNearby,
+    /// What should be a call to the function is none, or lies in two pages.
+    OtherCall,
     /// The new code's place is not empty, or lies in more than one page.
     NoRoom,
 }
@@ -50,16 +56,12 @@ pub fn redirect(code: &[u8], entry: usize, free: usize, new: &[u8]) -> Result<(E
     if code.get(entry..entry + 4) != Some(&ENDBR64[..]) {
         return Err(NoDoor::OtherFirstInstruction);
     }
-    let place = code.get(free..free + new.len()).ok_or(NoDoor::NoRoom)?;
-    if new.is_empty() || place.iter().any(|&byte| byte != 0) || free / PAGE != (free + new.len() - 1) / PAGE {
-        return Err(NoDoor::NoRoom);
-    }
+    let placed = placed(code, free, new, entry + 4)?;
     let step = before(code, entry).or_else(|| stone_of(code, entry)).ok_or(NoDoor::NoPaddingNearby)?;
     let short = i8::try_from(step as i64 - (entry as i64 + 2)).map_err(|_| NoDoor::NoPaddingNearby)?;
     // Two bytes jump, two are never reached: the whole first instruction is replaced, so none is left half.
     let door = vec![0xeb, short as u8, 0xcc, 0xcc];
-    let new = aimed(new, entry, free).ok_or(NoDoor::NoRoom)?;
-    Ok((edit(code, free, new), vec![jump(code, step, free).ok_or(NoDoor::NoRoom)?, edit(code, entry, door)]))
+    Ok((placed, vec![jump(code, step, free).ok_or(NoDoor::NoRoom)?, edit(code, entry, door)]))
 }
 
 /// Where new code is linked to believe the original is: far from anything of its own. See [`aimed`].
@@ -74,15 +76,53 @@ pub fn to_original(new: &[u8]) -> Vec<usize> {
     (0..new.len().saturating_sub(3)).filter(leads).collect()
 }
 
-/// `new` as it is to lie at `free`: where it hands a call to the original, it goes on behind that one's first
-/// instruction, where the door is not.
-fn aimed(new: &[u8], entry: usize, free: usize) -> Option<Vec<u8>> {
+/// `new` as it is to lie at `free`: where it hands a call to the original, it goes on at `original`. That is behind
+/// the first instruction, when the door is in that one's place.
+fn aimed(new: &[u8], original: usize, free: usize) -> Option<Vec<u8>> {
     let mut aimed = new.to_vec();
     for at in to_original(new) {
-        let far = i32::try_from(entry as i64 + 4 - (free + at + 4) as i64).ok()?;
+        let far = i32::try_from(original as i64 - (free + at + 4) as i64).ok()?;
         aimed[at..at + 4].copy_from_slice(&far.to_le_bytes());
     }
     Some(aimed)
+}
+
+/// The new code at `free`, if there is room, with its ways to the original leading to `original`.
+fn placed(code: &[u8], free: usize, new: &[u8], original: usize) -> Result<Edit, NoDoor> {
+    let place = code.get(free..free + new.len()).ok_or(NoDoor::NoRoom)?;
+    if new.is_empty() || place.iter().any(|&byte| byte != 0) || free / PAGE != (free + new.len() - 1) / PAGE {
+        return Err(NoDoor::NoRoom);
+    }
+    Ok(edit(code, free, aimed(new, original, free).ok_or(NoDoor::NoRoom)?))
+}
+
+/// Like [`redirect`], with the door at `calls`: every plain call or jump to the function at `entry`.
+pub fn redirect_calls(
+    code: &[u8],
+    calls: &[usize],
+    entry: usize,
+    free: usize,
+    new: &[u8],
+) -> Result<(Edit, Vec<Edit>), NoDoor> {
+    let door = |at: &usize| {
+        let there = code.get(*at..*at + 5).ok_or(NoDoor::OtherCall)?;
+        let leads = |to: usize| Some(i32::try_from(to as i64 - (*at as i64 + 5)).ok()?.to_le_bytes());
+        if !matches!(there[0], 0xe8 | 0xe9) || leads(entry).is_none_or(|far| there[1..] != far) || !fits_a_page(*at, 5) {
+            return Err(NoDoor::OtherCall);
+        }
+        let mut new = vec![there[0]];
+        new.extend(leads(free).ok_or(NoDoor::NoRoom)?);
+        Ok(edit(code, *at, new))
+    };
+    if calls.is_empty() {
+        return Err(NoDoor::OtherCall);
+    }
+    Ok((placed(code, free, new, entry)?, calls.iter().map(door).collect::<Result<_, _>>()?))
+}
+
+/// Whether so many bytes from `at` lie in one page: only then a program sees all of them change at once.
+pub fn fits_a_page(at: usize, length: usize) -> bool {
+    at / PAGE == (at + length - 1) / PAGE
 }
 
 /// The stepping stones to lay with the first improvement of a page: one for each of `entries`, all functions there that
@@ -246,6 +286,23 @@ mod tests {
         let far = i32::from_le_bytes(made.new[2..6].try_into().unwrap());
         assert_eq!(0x1800 + 6 + far, 0x64, "behind the original's first instruction");
         assert_eq!((made.new[..2].to_vec(), made.new[6..].to_vec()), (new[..2].to_vec(), new[6..].to_vec()));
+    }
+
+    #[test]
+    fn a_function_that_begins_with_real_work_has_its_door_at_the_calls() {
+        let mut code = library();
+        let call = |at: usize, to: usize| [&[0xe8][..], &((to as i64 - at as i64 - 5) as i32).to_le_bytes()].concat();
+        code[0x200..0x205].copy_from_slice(&call(0x200, 0x300));
+        code[0x700..0x705].copy_from_slice(&call(0x700, 0x300));
+        code[0xffd..0x1002].copy_from_slice(&call(0xffd, 0x300));
+        let mut new = vec![0xe9, 0, 0, 0, 0];
+        new[1..].copy_from_slice(&((ORIGINAL - 5) as i32).to_le_bytes());
+        let (made, doors) = redirect_calls(&code, &[0x200, 0x700], 0x300, 0x1800, &new).unwrap();
+        assert_eq!(doors.iter().map(|door| (door.at, door.new.clone())).collect::<Vec<_>>(), vec![(0x200, call(0x200, 0x1800)), (0x700, call(0x700, 0x1800))]);
+        assert_eq!(made.new[1..], ((0x300_i64 - 0x1805) as i32).to_le_bytes(), "back to the whole original");
+        assert_eq!(redirect_calls(&code, &[0xffd], 0x300, 0x1800, &new), Err(NoDoor::OtherCall), "in two pages");
+        assert_eq!(redirect_calls(&code, &[0x200], 0x304, 0x1800, &new), Err(NoDoor::OtherCall), "to another function");
+        assert_eq!(redirect_calls(&code, &[], 0x300, 0x1800, &new), Err(NoDoor::OtherCall));
     }
 
     #[test]

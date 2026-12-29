@@ -127,7 +127,7 @@ async fn judge_again(
 ) -> anyhow::Result<(Verdict, Option<String>)> {
     let (scout, from, skip) = scout::fresh(&record.parent, not).await?;
     let place = whereis::of(control, card, records, record).await?;
-    let shipped = [Candidate::shipped(record)];
+    let shipped = [Candidate::shipped(record, &place)];
     let verdicts = capture::judge(control, card, &place, records, &scout, &shipped, calls, skip).await?;
     Ok((verdicts.into_iter().next().context("no verdict")?, from))
 }

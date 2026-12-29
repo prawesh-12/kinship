@@ -169,7 +169,11 @@ fn door_for(library: &Library, function: &Function) -> Improve {
     let Some(free) = door::room(&code, library.code.size as usize, 64) else { return Improve::NoDoor("NoRoom".into()) };
     let entry = (function.address - library.code.address) as usize;
     let laid = door::with(&code, &door::stones(&code, &[entry]));
-    match door::redirect(&laid, entry, free, &[0xc3; 64]) {
+    let found = match code.get(entry..entry + 4) == Some(&door::ENDBR64[..]) {
+        true => door::redirect(&laid, entry, free, &[0xc3; 64]),
+        false => door::redirect_calls(&code, &library.calls_to(function).unwrap_or_default(), entry, free, &[0xc3; 64]),
+    };
+    match found {
         Ok(_) => Improve::CanHaveADoor,
         Err(why) => Improve::NoDoor(format!("{why:?}")),
     }

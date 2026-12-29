@@ -35,6 +35,8 @@ pub struct Call {
 pub struct Version {
     pub name: String,
     pub puts: Vec<Put>,
+    /// How far behind the function's entry it begins: 0, unless its callers are led to it past the entry.
+    pub begins: i64,
 }
 
 /// Outcome of comparing one candidate version against the original on a single call.
@@ -116,7 +118,7 @@ pub fn judge_on_tape(
     };
 
     let (old_ran1, old_touched1, old_mem1) =
-        run_once_on_demand(&kvm, call, ret_addr, tape, &old.puts, limits)?;
+        run_once_on_demand(&kvm, call, ret_addr, tape, old, limits)?;
     if !matches!(old_ran1.stop, Stop::Returned) {
         let why = format!("the original did not finish: {}", describe_stop(&old_ran1.stop));
         return Ok(new
@@ -126,7 +128,7 @@ pub fn judge_on_tape(
     }
 
     let (old_ran2, old_touched2, old_mem2) =
-        run_once_on_demand(&kvm, call, ret_addr, tape, &old.puts, limits)?;
+        run_once_on_demand(&kvm, call, ret_addr, tape, old, limits)?;
     if !matches!(old_ran2.stop, Stop::Returned) {
         let why = format!(
             "the original did not finish on repeat: {}",
@@ -188,7 +190,7 @@ pub fn judge_on_tape(
     let mut outcomes = Vec::with_capacity(new.len());
     for candidate in new {
         let (cand_ran, cand_touched, cand_mem) =
-            run_once_on_demand(&kvm, call, ret_addr, tape, &candidate.puts, limits)?;
+            run_once_on_demand(&kvm, call, ret_addr, tape, candidate, limits)?;
         if !matches!(cand_ran.stop, Stop::Returned) {
             outcomes.push(Outcome::NotFinished {
                 why: describe_stop(&cand_ran.stop),
@@ -235,11 +237,14 @@ fn run_once_on_demand(
     call: &Call,
     ret_addr: u64,
     tape: &mut Tape<'_>,
-    puts: &[Put],
+    version: &Version,
     limits: &Limits,
 ) -> anyhow::Result<(Ran, BTreeSet<u64>, OnDemand)> {
     let mut mem = OnDemand::new(call.memory)?;
-    let ran = machine::run_on_demand(kvm, &mut mem, &call.state, ret_addr, tape, puts, limits)?;
+    let mut regs = call.state.regs()?;
+    regs.rip = regs.rip.wrapping_add_signed(version.begins);
+    let state = call.state.with_regs(&regs);
+    let ran = machine::run_on_demand(kvm, &mut mem, &state, ret_addr, tape, &version.puts, limits)?;
     let touched = mem.touched()?;
     Ok((ran, touched, mem))
 }

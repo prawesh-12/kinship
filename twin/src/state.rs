@@ -68,6 +68,13 @@ impl State {
         })
     }
 
+    /// The same state with other registers.
+    pub fn with_regs(&self, regs: &kvm_regs) -> Self {
+        // SAFETY: `kvm_regs` is a plain C struct without padding, read as bytes.
+        let bytes = unsafe { std::slice::from_raw_parts((regs as *const kvm_regs).cast::<u8>(), size_of::<kvm_regs>()) };
+        Self { regs: bytes.to_vec(), ..self.clone() }
+    }
+
     pub fn regs(&self) -> anyhow::Result<kvm_regs> {
         kvm_regs::read_from_bytes(&self.regs)
             .map_err(|_| anyhow::anyhow!("invalid kvm_regs bytes (len={})", self.regs.len()))

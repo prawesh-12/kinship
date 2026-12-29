@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
-use kinship_plan::door::ENDBR64;
 use kinship_plan::record::{PageEdit, Record};
 use kinship_twin::callfile::{CallFile, CallHeader, write_call_file};
 use kinship_twin::pages::{Page, Put, Source, Tape};
@@ -45,12 +44,13 @@ struct ScoutSource<'a> {
     size: u64,
     /// The page of the function's entry, and where in it: the vmm has a breakpoint there meanwhile.
     entry: (u64, usize),
+    first_bytes: [u8; 4],
 }
 
 impl<'a> ScoutSource<'a> {
     fn new(control: &'a Control, scout: &'a Scout, place: &Place) -> Self {
         let entry = (place.entry_page, place.entry % 4096);
-        Self { control, region: &scout.region.name, size: place.size, entry }
+        Self { control, region: &scout.region.name, size: place.size, entry, first_bytes: place.first_bytes }
     }
 }
 
@@ -62,7 +62,7 @@ impl Source for ScoutSource<'_> {
         let mut page = host::page(self.control, self.region, number)?;
         let (entry, at) = self.entry;
         if number == entry {
-            page[at..at + ENDBR64.len()].copy_from_slice(&ENDBR64);
+            page[at..at + self.first_bytes.len()].copy_from_slice(&self.first_bytes);
         }
         Ok(Some(page))
     }
@@ -166,6 +166,8 @@ pub struct Candidate {
     name: String,
     sha256: String,
     puts: Vec<Put>,
+    /// How far behind the original's entry it begins.
+    begins: i64,
 }
 
 fn puts<'a>(edits: impl IntoIterator<Item = &'a PageEdit>) -> Vec<Put> {
@@ -190,16 +192,18 @@ impl Candidate {
                 .map_or_else(|| "new.bin".into(), |name| name.to_string_lossy().into_owned()),
             sha256: sha256_hex(&code),
             puts: puts(all.stones.iter().chain(&all.doors).chain([&all.code])),
+            begins: all.begins,
         })
     }
 
     /// What was given out, byte for byte.
-    pub fn shipped(record: &Record) -> Self {
+    pub fn shipped(record: &Record, place: &Place) -> Self {
         let code = record.edits.iter().find(|edit| !is_door(edit));
         Self {
             name: record.id.clone(),
             sha256: code.map(|edit| sha256_hex(&edit.new)).unwrap_or_default(),
             puts: puts(record.stones.iter().chain(&record.edits)),
+            begins: code.map_or(0, |edit| place.begins(place.free_start() + edit.offset as usize)),
         }
     }
 }
@@ -429,8 +433,9 @@ impl<'a> Judging<'a> {
         let version = |candidate: &Candidate| Version {
             name: candidate.name.clone(),
             puts: undo.iter().chain(&candidate.puts).cloned().collect(),
+            begins: candidate.begins,
         };
-        let old = Version { name: "old".into(), puts: undo.clone() };
+        let old = Version { name: "old".into(), puts: undo.clone(), begins: 0 };
         let versions: Vec<Version> = match self.candidates {
             [] => vec![old.clone()],
             all => all.iter().map(version).collect(),
@@ -500,7 +505,7 @@ impl<'a> Judging<'a> {
         let entry_va = call.state.regs()?.rip;
         let loop_va = entry_va - self.place.entry as u64 + (self.place.free_start() + offset) as u64;
         let place = LoopPlace { entry_va, loop_va, page, offset };
-        let all: Vec<Vec<Put>> = [old].into_iter().chain(versions).map(|one| one.puts.clone()).collect();
+        let all: Vec<_> = [old].into_iter().chain(versions).map(|one| (one.puts.clone(), one.begins)).collect();
         let times = speed::measure(&call.state, call.memory, place, tape, &all, &kinship_twin::default_limits())?;
         for (found, new) in self.found.iter_mut().zip(&times[1..]) {
             found.times.entry(kind).or_default().push((size.unwrap_or(0), times[0], *new));
@@ -671,7 +676,7 @@ pub async fn capture(
             // A new version needs these two, though the original may not touch the second.
             tape.page(place.entry_page)?;
             tape.page(place.free_page)?;
-            let old = Version { name: "old".into(), puts: undo(records, place, &mut tape)? };
+            let old = Version { name: "old".into(), puts: undo(records, place, &mut tape)?, begins: 0 };
             let call = Call { state, memory: place.size, number: number as u32 };
             kinship_twin::judge_on_tape(&call, &mut tape, &old, &[], &kinship_twin::default_limits(), returns)?;
             let header = CallHeader {

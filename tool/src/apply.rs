@@ -152,7 +152,7 @@ pub async fn apply(
         place.parent
     );
 
-    let edits::Edits { code: code_edit, stones, doors: door_edits } = edits::edits(&place, &new_code, &id)?;
+    let edits::Edits { code: code_edit, stones, doors: door_edits, .. } = edits::edits(&place, &new_code, &id)?;
     let order = parent_records.iter().map(|r| r.order).max().unwrap_or(0) + 1;
     let mut all_edits = vec![code_edit.clone()];
     all_edits.extend(door_edits.iter().cloned());

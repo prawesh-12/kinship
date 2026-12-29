@@ -1,10 +1,11 @@
 //! Locate a function's physical entry page, free room page, and shared parent layer.
 
-use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{Context, bail, ensure};
-use kinship_plan::plan;
+use kinship_plan::{door, plan};
 use kinship_plan::record::{Function as RecFunction, Record};
 use serde::Serialize;
 use virtax_host_module::Control;
@@ -25,6 +26,12 @@ pub struct Place {
     pub machine: String,
     pub entry_page: u64,
     pub free_page: u64,
+    /// Each page of the code that the function or a door of it is in: which one of the code, and of the memory.
+    pub pages: BTreeMap<usize, u64>,
+    /// Where the door goes when it cannot be at the entry: the calls to the function.
+    pub calls: Vec<usize>,
+    /// The function's first bytes, as the library has them.
+    pub first_bytes: [u8; 4],
     pub base: String,
     pub parent: String,
     /// The layers a new improvement is built over.
@@ -47,6 +54,11 @@ pub struct Place {
 }
 
 impl Place {
+    /// How far behind the function's entry new code begins, for a twin: 0 when the door at the entry leads there.
+    pub fn begins(&self, new_code: usize) -> i64 {
+        if self.calls.is_empty() { 0 } else { new_code as i64 - self.entry as i64 }
+    }
+
     /// Where the page of the free place begins in `code`.
     pub fn free_start(&self) -> usize {
         self.end.saturating_sub(1) / 4096 * 4096
@@ -149,9 +161,23 @@ async fn find_in(
         Ok(line.page)
     };
     let (entry_page, free_page) = (page_of(entry_start)?, page_of(free_start)?);
+    let whole = lib.segment_bytes()?;
+    let first_bytes: [u8; 4] = whole.get(entry..entry + 4).and_then(|bytes| bytes.try_into().ok()).unwrap_or_default();
+    let calls = if first_bytes == door::ENDBR64 { Vec::new() } else { lib.calls_to(function)? };
+    ensure!(
+        first_bytes == door::ENDBR64 || !calls.is_empty(),
+        "{} begins with real work, and no plain call to it is known: it can have no door",
+        card.name
+    );
+    let mut pages = BTreeMap::from([(entry_start / 4096, entry_page), (free_start / 4096, free_page)]);
+    for call in &calls {
+        if let Entry::Vacant(new) = pages.entry(call / 4096) {
+            new.insert(page_of(call / 4096 * 4096)?);
+        }
+    }
 
     let theirs: Vec<String> = region.under.iter().filter(|layer| !layer.starts_with("kin-")).cloned().collect();
-    let at = parent(control, &theirs, &[entry_page, free_page])?;
+    let at = parent(control, &theirs, &pages.values().copied().collect::<Vec<_>>())?;
     let parent = theirs[at].clone();
     let of_parent: Vec<&Record> = records.iter().filter(|one| one.parent == parent).collect();
     let replaces = replaces.or_else(|| newest_open(&of_parent, card));
@@ -165,9 +191,10 @@ async fn find_in(
             edit.page == page && (start..start + edit.new.len()).contains(&offset)
         })
     };
-    let mut code = lib.segment_bytes()?;
-    let seen = layers::view(control, region.size, &family, &[entry_page, free_page])?;
-    for (page, start, seen) in [(entry_page, entry_start, &seen[0]), (free_page, free_start, &seen[1])] {
+    let mut code = whole;
+    let numbers: Vec<u64> = pages.values().copied().collect();
+    let seen = layers::view(control, region.size, &family, &numbers)?;
+    for ((start, page), seen) in pages.iter().map(|(of_code, page)| (of_code * 4096, *page)).zip(&seen) {
         let own = host::page(control, &region.name, page)?;
         for offset in (0..4096).filter(|offset| !changed(page, *offset)) {
             if seen[offset] != code[start + offset] {
@@ -203,6 +230,9 @@ async fn find_in(
         machine: machine.to_string(),
         entry_page,
         free_page,
+        pages,
+        calls,
+        first_bytes,
         base,
         family_count: scout::relatives(&parent)?.len(),
         parent,

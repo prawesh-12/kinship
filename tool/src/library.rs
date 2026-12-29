@@ -1,6 +1,10 @@
 //! ELF library inspection and function card definitions.
 
+use std::collections::BTreeSet;
+
 use anyhow::{Context, bail, ensure};
+use iced_x86::{Code, Decoder, DecoderOptions};
+use kinship_plan::door;
 use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol, SegmentFlags, SymbolKind};
 use serde::{Deserialize, Serialize};
 
@@ -192,6 +196,26 @@ impl Library {
         self.functions
             .iter()
             .find(|f| addr >= f.address && addr < f.address + f.size)
+    }
+
+    /// Every plain call or jump to `function`, by where it is in the code: found by reading each function from its
+    /// beginning, so that none is seen where there is none.
+    pub fn calls_to(&self, function: &Function) -> anyhow::Result<Vec<usize>> {
+        let code = self.segment_bytes()?;
+        let mut calls = BTreeSet::new();
+        for one in &self.functions {
+            let from = (one.address - self.code.address) as usize;
+            let Some(bytes) = code.get(from..from + one.size as usize) else { continue };
+            let mut decoder = Decoder::with_ip(64, bytes, one.address, DecoderOptions::NONE);
+            for found in &mut decoder {
+                let plain = matches!(found.code(), Code::Call_rel32_64 | Code::Jmp_rel32_64) && found.len() == 5;
+                let at = (found.ip() - self.code.address) as usize;
+                if plain && found.near_branch_target() == function.address && door::fits_a_page(at, 5) {
+                    calls.insert(at);
+                }
+            }
+        }
+        Ok(calls.into_iter().collect())
     }
 
     /// Convert a virtual address within the executable segment into a file offset.

@@ -16,6 +16,8 @@ pub fn short_id(function: &str, number: u64) -> String {
 
 /// All bytes that a new version changes, by layer.
 pub struct Edits {
+    /// How far behind the original's entry a twin begins: see [`Place::begins`].
+    pub begins: i64,
     /// The new code, in the layer `kin-<id>.code`.
     pub code: PageEdit,
     /// The stepping stones, in the same layer: laid with the first improvement of the entry's page.
@@ -38,20 +40,29 @@ pub fn edits(place: &Place, new_code: &[u8], id: &str) -> anyhow::Result<Edits> 
         "entry and free place share an offset page unexpectedly"
     );
 
-    let stones = if place.first { door::stones(&place.code, &place.doorable) } else { Vec::new() };
+    let at_the_entry = place.calls.is_empty();
+    let stones = if place.first && at_the_entry { door::stones(&place.code, &place.doorable) } else { Vec::new() };
     let laid = door::with(&place.code, &stones);
-    let (code, doors) = door::redirect(&laid, place.entry, free, new_code).map_err(|why| anyhow!("{why:?}"))?;
+    let (code, doors) = match at_the_entry {
+        true => door::redirect(&laid, place.entry, free, new_code),
+        false => door::redirect_calls(&laid, &place.calls, place.entry, free, new_code),
+    }
+    .map_err(|why| anyhow!("{why:?}"))?;
+    let page = |at: usize| place.pages.get(&(at / 4096)).copied().context("an edit lies in a page nobody looked at");
 
-    let in_layer = |edit: door::Edit, kind: &str| PageEdit {
-        layer: format!("kin-{id}.{kind}"),
-        page: if edit.at / 4096 == place.entry / 4096 { place.entry_page } else { place.free_page },
-        offset: (edit.at % 4096) as u32,
-        old: edit.old,
-        new: edit.new,
+    let in_layer = |edit: door::Edit, kind: &str| {
+        anyhow::Ok(PageEdit {
+            layer: format!("kin-{id}.{kind}"),
+            page: page(edit.at)?,
+            offset: (edit.at % 4096) as u32,
+            old: edit.old,
+            new: edit.new,
+        })
     };
     Ok(Edits {
-        code: in_layer(code, "code"),
-        stones: stones.into_iter().map(|stone| in_layer(stone, "code")).collect(),
-        doors: doors.into_iter().map(|door| in_layer(door, "door")).collect(),
+        begins: place.begins(code.at),
+        code: in_layer(code, "code")?,
+        stones: stones.into_iter().map(|stone| in_layer(stone, "code")).collect::<anyhow::Result<_>>()?,
+        doors: doors.into_iter().map(|door| in_layer(door, "door")).collect::<anyhow::Result<_>>()?,
     })
 }

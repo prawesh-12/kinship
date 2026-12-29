@@ -53,18 +53,7 @@ fn loop_state(base: &State, loop_va: u64) -> anyhow::Result<State> {
     regs.rip = loop_va;
     regs.rsp = orig.rsp.wrapping_add(8);
 
-    // SAFETY: `kvm_regs` is a plain C struct copied to bytes.
-    let regs_bytes = unsafe {
-        std::slice::from_raw_parts(
-            (&regs as *const kvm_bindings::kvm_regs).cast::<u8>(),
-            size_of::<kvm_bindings::kvm_regs>(),
-        )
-        .to_vec()
-    };
-
-    let mut cloned = base.clone();
-    cloned.regs = regs_bytes;
-    Ok(cloned)
+    Ok(base.with_regs(&regs))
 }
 
 /// Where the loop goes, and what it calls.
@@ -77,7 +66,7 @@ pub struct LoopPlace {
     pub offset: usize,
 }
 
-/// Nanoseconds per call of each of `versions`, which take turns, so that a slow moment of the computer hits all.
+/// Nanoseconds per call of each of `versions`, given with how far behind the entry each begins. They take turns, so that a slow moment of the computer hits all.
 ///
 /// Only for a function that does the same when it is called again, with at most five integer or pointer arguments.
 /// The [`LOOP_STUB_LEN`] bytes at `place` must be free in every version.
@@ -86,22 +75,22 @@ pub fn measure(
     memory: u64,
     place: LoopPlace,
     tape: &mut Tape<'_>,
-    versions: &[Vec<Put>],
+    versions: &[(Vec<Put>, i64)],
     limits: &Limits,
 ) -> anyhow::Result<Vec<f64>> {
     // One byte more: the end of the loop is a breakpoint, and must lie in the same page.
     if place.offset + LOOP_STUB_LEN >= PAGE_SIZE {
         bail!("the timing loop at {} crosses its page", place.offset);
     }
-    let stub = assemble_loop_stub(place.loop_va, place.entry_va)?;
     let versions: Vec<Vec<Put>> = versions
         .iter()
-        .map(|puts| {
+        .map(|(puts, begins)| {
+            let stub = assemble_loop_stub(place.loop_va, place.entry_va.wrapping_add_signed(*begins))?;
             let mut puts = puts.clone();
             puts.push(Put { page: place.page, offset: place.offset, bytes: stub.to_vec() });
-            puts
+            Ok(puts)
         })
-        .collect();
+        .collect::<anyhow::Result<_>>()?;
     let kvm = Kvm::new()?;
     let state = loop_state(state, place.loop_va)?;
     let end = place.loop_va + LOOP_STUB_LEN as u64;
