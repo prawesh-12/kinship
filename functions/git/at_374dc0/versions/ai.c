@@ -115,21 +115,10 @@ static const uint8_t gbuild[3][32] = {
 
 static inline uint32_t rol(uint32_t x, int n) { return x << n | x >> (32 - n); }
 
-__attribute__((target("sse4.1,avx2,sha")))
-static inline void save_state(uint32_t out[5], __m128i abcd, __m128i prev, const uint32_t *W, int n, int rot)
+__attribute__((target("avx2")))
+static inline __m128i rolv(__m128i x, __m128i n)
 {
-    uint32_t s[5] = { (uint32_t)_mm_extract_epi32(abcd, 3), (uint32_t)_mm_extract_epi32(abcd, 2),
-                      (uint32_t)_mm_extract_epi32(abcd, 1), (uint32_t)_mm_extract_epi32(abcd, 0),
-                      rol((uint32_t)_mm_extract_epi32(prev, 3), 30) };
-    for (int i = 0; i < n; ++i) {
-        uint32_t b = s[1], c = s[2], d = s[3];
-        uint32_t f = n == 2 ? (b & c) + (d & (b ^ c)) : b ^ c ^ d;
-        uint32_t k = n == 2 ? 0x8F1BBCDC : 0xCA62C1D6;
-        uint32_t t = rol(s[0], 5) + f + k + W[i] + s[4];
-        s[4] = d; s[3] = c; s[2] = rol(b, 30); s[1] = s[0]; s[0] = t;
-    }
-    for (int i = 0; i < 5; ++i)
-        out[(rot + i) % 5] = s[i];
+    return _mm_or_si128(_mm_sllv_epi32(x, n), _mm_srlv_epi32(x, _mm_sub_epi32(_mm_set1_epi32(32), n)));
 }
 
 __attribute__((target("avx2")))
@@ -139,12 +128,22 @@ static inline __m256i load8s(const uint8_t *p) { return _mm256_cvtepi8_epi32(_mm
 __attribute__((target("avx2")))
 static inline __m256i pair(__m128i lo, __m128i hi) { return _mm256_inserti128_si256(_mm256_castsi128_si256(lo), hi, 1); }
 
+/* The round goes first so the chain through ihv starts early; the schedule runs four groups ahead in registers. */
 #define PH(f, lo, hi) \
     for (int g = lo; g < hi; ++g) { \
-        __m128i e_ = _mm_sha1nexte_epu32(prev, wv[g]); \
+        __m128i e_ = _mm_sha1nexte_epu32(prev, w0); \
         prev = abcd; \
         abcd = _mm_sha1rnds4_epu32(abcd, e_, f); \
+        if (g < 16) { \
+            __m128i n = _mm_sha1msg2_epu32(_mm_xor_si128(_mm_sha1msg1_epu32(w0, w1), w2), w3); \
+            _mm_storeu_si128((__m128i *)ctx->m1 + g + 4, _mm_shuffle_epi32(n, 0x1B)); \
+            w0 = w1; w1 = w2; w2 = w3; w3 = n; \
+        } else { \
+            w0 = w1; w1 = w2; w2 = w3; \
+        } \
     }
+
+#define LD(i) _mm_loadu_si128((const __m128i *)(ctx->m1 + (i)))
 
 __attribute__((target("sse4.1,avx2,sha,gfni")))
 void kinship_new(SHA1_CTX *ctx, const uint32_t block[16])
@@ -156,22 +155,10 @@ void kinship_new(SHA1_CTX *ctx, const uint32_t block[16])
     }
 
     const __m128i rev = _mm_set_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
-    __m128i wv[20];
     __m128i w0 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)block + 0), rev);
     __m128i w1 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)block + 1), rev);
     __m128i w2 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)block + 2), rev);
     __m128i w3 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)block + 3), rev);
-    wv[0] = w0; wv[1] = w1; wv[2] = w2; wv[3] = w3;
-    _mm_storeu_si128((__m128i *)ctx->m1 + 0, _mm_shuffle_epi32(w0, 0x1B));
-    _mm_storeu_si128((__m128i *)ctx->m1 + 1, _mm_shuffle_epi32(w1, 0x1B));
-    _mm_storeu_si128((__m128i *)ctx->m1 + 2, _mm_shuffle_epi32(w2, 0x1B));
-    _mm_storeu_si128((__m128i *)ctx->m1 + 3, _mm_shuffle_epi32(w3, 0x1B));
-    for (int g = 4; g < 20; ++g) {
-        __m128i n = _mm_sha1msg2_epu32(_mm_xor_si128(_mm_sha1msg1_epu32(w0, w1), w2), w3);
-        wv[g] = n;
-        _mm_storeu_si128((__m128i *)ctx->m1 + g, _mm_shuffle_epi32(n, 0x1B));
-        w0 = w1; w1 = w2; w2 = w3; w3 = n;
-    }
 
     uint32_t *ihv = ctx->ihv;
     uint32_t h4 = ihv[4];
@@ -180,28 +167,53 @@ void kinship_new(SHA1_CTX *ctx, const uint32_t block[16])
     __m128i abcd0 = abcd;
     /* sha1nexte adds rol30 of lane 3, so rol2(e) makes the first group uniform. */
     __m128i prev = _mm_set_epi32((int)rol(h4, 2), 0, 0, 0);
+
+    _mm_storeu_si128((__m128i *)ctx->m1 + 0, _mm_shuffle_epi32(w0, 0x1B));
+    _mm_storeu_si128((__m128i *)ctx->m1 + 1, _mm_shuffle_epi32(w1, 0x1B));
+    _mm_storeu_si128((__m128i *)ctx->m1 + 2, _mm_shuffle_epi32(w2, 0x1B));
+    _mm_storeu_si128((__m128i *)ctx->m1 + 3, _mm_shuffle_epi32(w3, 0x1B));
+
     PH(0, 0, 5)
     PH(1, 5, 10)
     PH(2, 10, 14)
-    save_state(ctx->states[58], abcd, prev, ctx->m1 + 56, 2, 2);
+    __m128i s56 = abcd;
     PH(2, 14, 15)
+    __m128i s60 = abcd;
     PH(3, 15, 16)
-    save_state(ctx->states[65], abcd, prev, ctx->m1 + 64, 1, 0);
-    PH(3, 16, 20)
+    __m128i s64 = abcd;
+    PH(3, 16, 17)
+    __m128i s68 = abcd;
+    PH(3, 17, 20)
     __m128i e = _mm_sha1nexte_epu32(prev, _mm_set_epi32((int)h4, 0, 0, 0));
     abcd = _mm_add_epi32(abcd, abcd0);
 
+    /* Store ihv now so the next block need not wait for ubc_check; a fallback puts the old value back. */
+    _mm_storeu_si128((__m128i *)ctx->ihv1, ihv0);
+    ctx->ihv1[4] = h4;
+    _mm_storeu_si128((__m128i *)ihv, _mm_shuffle_epi32(abcd, 0x1B));
+    ihv[4] = (uint32_t)_mm_extract_epi32(e, 3);
+
+    /* The a of steps 56, 57 and 64 come back out of d and c four steps later, as rol30 of themselves. */
+    __m128i st58 = rolv(_mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(s56), _mm_castsi128_ps(s60), 0x16)),
+                        _mm_setr_epi32(30, 0, 2, 2));
+    _mm_storeu_si128((__m128i *)ctx->states[58], st58);
+    ctx->states[58][4] = rol((uint32_t)_mm_extract_epi32(s56, 3), 30);
+    __m128i st65 = rolv(_mm_blend_epi32(s68, _mm_shuffle_epi32(s64, 0x6C), 0xE), _mm_setr_epi32(2, 0, 30, 0));
+    _mm_storeu_si128((__m128i *)ctx->states[65], st65);
+    ctx->states[65][4] = (uint32_t)_mm_cvtsi128_si32(s64);
+
     if (dc) {
-        /* Bit planes: dword b of pl/ph holds bit b (or 24 + b) of W[32 + k] at bit k, W[64] at bit 0. */
-        const __m256i shA = _mm256_setr_epi8(0, 4, 8, 12, 3, 7, 11, 15, -1, -1, -1, -1, -1, -1, -1, -1,
-                                             0, 4, 8, 12, 3, 7, 11, 15, -1, -1, -1, -1, -1, -1, -1, -1);
+        /* Bit planes: dword b of pl/ph holds bit b (or 24 + b) of W[32 + k] at bit k, W[64] at bit 0.
+           The words come from m1 in natural order, so the byte shuffle also undoes the lane reversal. */
+        const __m256i shA = _mm256_setr_epi8(12, 8, 4, 0, 15, 11, 7, 3, -1, -1, -1, -1, -1, -1, -1, -1,
+                                             12, 8, 4, 0, 15, 11, 7, 3, -1, -1, -1, -1, -1, -1, -1, -1);
         const __m256i shB = _mm256_shuffle_epi32(shA, 0x4E);
         const __m256i pidx = _mm256_setr_epi32(4, 0, 6, 2, 5, 1, 7, 3);
         const __m256i gx = _mm256_set1_epi64x(0x8040201008040201LL);
         __m256i t[2];
         for (int p = 0; p < 2; ++p) {
-            __m256i ya = pair(p ? wv[12] : _mm_blend_epi32(wv[8], wv[16], 8), wv[9 + 4 * p]);
-            __m256i yb = pair(wv[10 + 4 * p], wv[11 + 4 * p]);
+            __m256i ya = pair(p ? LD(48) : _mm_blend_epi32(LD(32), LD(64), 1), LD(36 + 16 * p));
+            __m256i yb = pair(LD(40 + 16 * p), LD(44 + 16 * p));
             __m256i s = _mm256_or_si256(_mm256_shuffle_epi8(ya, shA), _mm256_shuffle_epi8(yb, shB));
             t[p] = _mm256_gf2p8affine_epi64_epi8(gx, _mm256_permutevar8x32_epi32(s, pidx), 0);
         }
@@ -232,13 +244,10 @@ void kinship_new(SHA1_CTX *ctx, const uint32_t block[16])
         r = _mm_or_si128(r, _mm_shuffle_epi32(r, 0x4E));
         r = _mm_or_si128(r, _mm_shuffle_epi32(r, 0xB1));
         if (__builtin_expect(_mm_cvtsi128_si32(r) != -1, 0)) {
+            _mm_storeu_si128((__m128i *)ihv, ihv0);
+            ihv[4] = h4;
             kinship_old(ctx, block);
             return;
         }
     }
-
-    _mm_storeu_si128((__m128i *)ctx->ihv1, ihv0);
-    ctx->ihv1[4] = h4;
-    _mm_storeu_si128((__m128i *)ihv, _mm_shuffle_epi32(abcd, 0x1B));
-    ihv[4] = (uint32_t)_mm_extract_epi32(e, 3);
 }
