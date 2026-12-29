@@ -54,6 +54,9 @@ pub enum Outcome {
     },
 }
 
+/// Why a call cannot be judged when two runs of the original disagree. Core rule 1: one such call spoils a verdict.
+pub const OLD_DIFFERS: &str = "old against old differs";
+
 fn describe_stop(stop: &Stop) -> String {
     match stop {
         Stop::Returned => "returned".into(),
@@ -85,8 +88,19 @@ pub fn judge_with_returns(
     limits: &Limits,
     returns: Returns,
 ) -> anyhow::Result<Vec<Outcome>> {
+    judge_on_tape(call, &mut Tape::new(source), old, new, limits, returns)
+}
+
+/// Like [`judge_with_returns`], over a tape the caller keeps: to time the same call, or to save it.
+pub fn judge_on_tape(
+    call: &Call,
+    tape: &mut Tape<'_>,
+    old: &Version,
+    new: &[Version],
+    limits: &Limits,
+    returns: Returns,
+) -> anyhow::Result<Vec<Outcome>> {
     let kvm = Kvm::new()?;
-    let mut tape = Tape::new(source);
     let sregs = call.state.sregs()?;
     let regs = call.state.regs()?;
 
@@ -102,7 +116,7 @@ pub fn judge_with_returns(
     };
 
     let (old_ran1, old_touched1, old_mem1) =
-        run_once_on_demand(&kvm, call, ret_addr, &mut tape, &old.puts, limits)?;
+        run_once_on_demand(&kvm, call, ret_addr, tape, &old.puts, limits)?;
     if !matches!(old_ran1.stop, Stop::Returned) {
         let why = format!("the original did not finish: {}", describe_stop(&old_ran1.stop));
         return Ok(new
@@ -112,7 +126,7 @@ pub fn judge_with_returns(
     }
 
     let (old_ran2, old_touched2, old_mem2) =
-        run_once_on_demand(&kvm, call, ret_addr, &mut tape, &old.puts, limits)?;
+        run_once_on_demand(&kvm, call, ret_addr, tape, &old.puts, limits)?;
     if !matches!(old_ran2.stop, Stop::Returned) {
         let why = format!(
             "the original did not finish on repeat: {}",
@@ -145,8 +159,8 @@ pub fn judge_with_returns(
         }
     };
 
-    let o1_reader = read_from(&old_mem1, &old_touched1, &old.puts, &mut tape);
-    let o2_reader = read_from(&old_mem2, &old_touched2, &old.puts, &mut tape);
+    let o1_reader = read_from(&old_mem1, &old_touched1, &old.puts, tape);
+    let o2_reader = read_from(&old_mem2, &old_touched2, &old.puts, tape);
     let self_diff = compare::compare(
         sregs.cr3,
         sregs.cr4,
@@ -159,13 +173,14 @@ pub fn judge_with_returns(
         &old_touched2,
         o1_reader,
         o2_reader,
+        |pfn| tape.copy_page(pfn).ok().flatten(),
         &old.puts,
     );
     if !self_diff.is_same() {
         return Ok(new
             .iter()
             .map(|_| Outcome::CannotJudge {
-                why: "old against old differs".into(),
+                why: OLD_DIFFERS.into(),
             })
             .collect());
     }
@@ -173,7 +188,7 @@ pub fn judge_with_returns(
     let mut outcomes = Vec::with_capacity(new.len());
     for candidate in new {
         let (cand_ran, cand_touched, cand_mem) =
-            run_once_on_demand(&kvm, call, ret_addr, &mut tape, &candidate.puts, limits)?;
+            run_once_on_demand(&kvm, call, ret_addr, tape, &candidate.puts, limits)?;
         if !matches!(cand_ran.stop, Stop::Returned) {
             outcomes.push(Outcome::NotFinished {
                 why: describe_stop(&cand_ran.stop),
@@ -184,8 +199,8 @@ pub fn judge_with_returns(
         let mut ignore_puts = old.puts.clone();
         ignore_puts.extend_from_slice(&candidate.puts);
 
-        let o_reader = read_from(&old_mem1, &old_touched1, &old.puts, &mut tape);
-        let n_reader = read_from(&cand_mem, &cand_touched, &candidate.puts, &mut tape);
+        let o_reader = read_from(&old_mem1, &old_touched1, &old.puts, tape);
+        let n_reader = read_from(&cand_mem, &cand_touched, &candidate.puts, tape);
         let diff = compare::compare(
             sregs.cr3,
             sregs.cr4,
@@ -198,6 +213,7 @@ pub fn judge_with_returns(
             &cand_touched,
             o_reader,
             n_reader,
+            |pfn| tape.copy_page(pfn).ok().flatten(),
             &ignore_puts,
         );
         if diff.is_same() {

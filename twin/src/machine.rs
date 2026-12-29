@@ -48,6 +48,9 @@ fn install_kick_handler() {
     }
 }
 
+/// The least that is timed of a loop, far above what entering a twin varies by.
+const LOOP_TIME: Duration = Duration::from_micros(500);
+
 pub struct Limits {
     pub time: Duration,
 }
@@ -220,9 +223,11 @@ fn read_control_words(vcpu: &VcpuFd) -> (u16, u32) {
     (0, 0)
 }
 
+/// `below`: the return address counts only once the stack pointer is above this, so that a call of the function by
+/// itself is not taken for its end.
 fn run_vcpu_loop(
     vcpu: &mut VcpuFd,
-    start_rsp: u64,
+    below: u64,
     return_address: u64,
     deadline: Instant,
 ) -> (Stop, kvm_regs, (u16, u32)) {
@@ -242,7 +247,7 @@ fn run_vcpu_loop(
                     let _ = vcpu.set_guest_debug(&build_debug_bp(return_address));
                     continue;
                 }
-                if regs.rip == return_address && regs.rsp > start_rsp {
+                if regs.rip == return_address && regs.rsp > below {
                     let ctl = read_control_words(vcpu);
                     return (Stop::Returned, regs, ctl);
                 }
@@ -432,8 +437,24 @@ pub fn run_on_demand(
     puts: &[Put],
     limits: &Limits,
 ) -> anyhow::Result<Ran> {
+    let below = state.regs()?.rsp;
+    run_on_demand_above(kvm, mem, state, return_address, below, tape, puts, limits)
+}
+
+/// Runs a twin's processor in a thread of its own under `drive`, and gives it each page as it is first used. Also
+/// gives the first page that was not to be had.
+#[allow(clippy::too_many_arguments)]
+fn drive_on_demand<T: Send>(
+    kvm: &Kvm,
+    mem: &mut OnDemand,
+    state: &State,
+    return_address: u64,
+    tape: &mut Tape<'_>,
+    puts: &[Put],
+    limits: &Limits,
+    drive: impl FnOnce(&mut VcpuFd, Instant) -> T + Send,
+) -> anyhow::Result<(Option<T>, Option<u64>, Duration)> {
     install_kick_handler();
-    let start_rsp = state.regs()?.rsp;
     let (_vm, mut vcpu) = create_vm_and_vcpu(kvm, mem, state, return_address)?;
     let (done_r, done_w) = make_done_pipe()?;
 
@@ -460,7 +481,7 @@ pub fn run_on_demand(
         let handle = scope.spawn(|| {
             // SAFETY: pthread_self returns the calling thread's valid pthread_t.
             vcpu_tid.store(unsafe { libc::pthread_self() } as usize, Ordering::Release);
-            let out = run_vcpu_loop(&mut vcpu, start_rsp, return_address, deadline);
+            let out = drive(&mut vcpu, deadline);
             let byte = [1u8];
             // SAFETY: valid fd written with 1 byte.
             unsafe { libc::write(done_w.as_raw_fd(), byte.as_ptr().cast(), 1) };
@@ -527,16 +548,75 @@ pub fn run_on_demand(
         result = handle.join().ok();
     });
 
-    let elapsed = start.elapsed();
+    Ok((result, missing_page, start.elapsed()))
+}
+
+/// Runs `state` in a twin whose memory comes from `tape` when it is first used, until it is at `return_address` with
+/// the stack pointer above `below`.
+#[allow(clippy::too_many_arguments)]
+pub fn run_on_demand_above(
+    kvm: &Kvm,
+    mem: &mut OnDemand,
+    state: &State,
+    return_address: u64,
+    below: u64,
+    tape: &mut Tape<'_>,
+    puts: &[Put],
+    limits: &Limits,
+) -> anyhow::Result<Ran> {
+    let (ran, missing, elapsed) =
+        drive_on_demand(kvm, mem, state, return_address, tape, puts, limits, |vcpu, deadline| {
+            run_vcpu_loop(vcpu, below, return_address, deadline)
+        })?;
     let (mut stop, regs, control) =
-        result.unwrap_or_else(|| (Stop::Crashed("vCPU thread panicked".into()), kvm_regs::default(), (0, 0)));
-    if let Some(page) = missing_page {
+        ran.unwrap_or_else(|| (Stop::Crashed("vCPU thread panicked".into()), kvm_regs::default(), (0, 0)));
+    if let Some(page) = missing {
         stop = Stop::Missing(page);
     }
-    Ok(Ran {
-        stop,
-        regs,
-        control,
-        elapsed,
-    })
+    Ok(Ran { stop, regs, control, elapsed })
+}
+
+/// Times a loop that begins at `state`, counts `rbp` down and ends at `end`, all in one twin: the first run brings in
+/// the memory and is not counted. Gives the nanoseconds of one pass of the loop.
+pub fn time_loop_on_demand(
+    kvm: &Kvm,
+    mem: &mut OnDemand,
+    state: &State,
+    end: u64,
+    tape: &mut Tape<'_>,
+    puts: &[Put],
+    limits: &Limits,
+) -> anyhow::Result<f64> {
+    let first = state.regs()?;
+    let below = first.rsp - 1;
+    let (timed, missing, _) = drive_on_demand(kvm, mem, state, end, tape, puts, limits, |vcpu, deadline| {
+        let mut run = |passes: u64| -> Result<Duration, Stop> {
+            vcpu.set_regs(&kvm_regs { rbp: passes, ..first }).map_err(|why| Stop::Crashed(why.to_string()))?;
+            let start = Instant::now();
+            match run_vcpu_loop(vcpu, below, end, deadline).0 {
+                Stop::Returned => Ok(start.elapsed()),
+                other => Err(other),
+            }
+        };
+        run(1)?;
+        let mut one = run(1)?;
+        let (mut passes, mut many) = (4, run(4)?);
+        // Entering the twin varies by some microseconds.
+        while many.saturating_sub(one) < LOOP_TIME && passes < 1 << 24 {
+            passes *= 4;
+            many = run(passes)?;
+        }
+        for _ in 0..8 {
+            one = one.min(run(1)?);
+            many = many.min(run(passes)?);
+        }
+        Ok::<f64, Stop>(many.saturating_sub(one).as_nanos() as f64 / (passes - 1) as f64)
+    })?;
+    if let Some(page) = missing {
+        bail!("the timing loop needs page {page}, which is not there");
+    }
+    match timed.context("the timing loop's processor ended")? {
+        Ok(nanoseconds) => Ok(nanoseconds),
+        Err(stop) => bail!("the timing loop did not end: {stop:?}"),
+    }
 }

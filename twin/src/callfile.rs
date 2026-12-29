@@ -1,8 +1,9 @@
 //! Recorded call file format (`KINCALL1`) for replaying captured calls offline.
 
 use std::collections::BTreeMap;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use anyhow::{Context, bail};
@@ -44,7 +45,13 @@ pub fn write_call_file(
         .try_into()
         .context("call header exceeds u32 length")?;
 
-    let mut file = File::create(path.as_ref())
+    // It holds memory of a real machine.
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path.as_ref())
         .with_context(|| format!("creating call file {}", path.as_ref().display()))?;
     file.write_all(MAGIC)?;
     file.write_all(&header_len.to_le_bytes())?;

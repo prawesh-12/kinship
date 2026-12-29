@@ -154,6 +154,7 @@ fn compare_ignores_put_bytes_and_dead_stack() {
         &touched,
         |pfn| old_mem.get(&pfn).cloned(),
         |pfn| new_mem.get(&pfn).cloned(),
+        |pfn| old_mem.get(&pfn).cloned(),
         &puts,
     );
 
@@ -218,4 +219,50 @@ fn speed_loop_stub_encoding() {
     let disp = i32::from_le_bytes(stub[16..20].try_into().unwrap());
     assert_eq!(0x1000 + 20 + disp as i64, 0x1040);
     assert_eq!(&stub[20..25], &[0x48, 0xff, 0xcd, 0x75, 0xe7]);
+}
+
+#[test]
+fn a_page_only_one_twin_mapped_counts_only_when_it_was_written() {
+    let mut old_mem: BTreeMap<u64, Page> = BTreeMap::new();
+    for (table, next) in [(1, 2), (2, 3), (3, 4)] {
+        let mut page = empty_page();
+        put_u64(&mut page, 0, (next << 12) | 1);
+        old_mem.insert(table, page);
+    }
+    old_mem.insert(4, empty_page());
+    let mut code = empty_page();
+    code[7] = 0xc3;
+    let before = BTreeMap::from([(10, code.clone())]);
+
+    let mut new_mem = old_mem.clone();
+    put_u64(new_mem.get_mut(&4).unwrap(), 16, (10 << 12) | 1);
+    // The new version's own bytes lie in that page: they are no difference either.
+    let puts = vec![Put { page: 10, offset: 0x100, bytes: vec![1, 2, 3] }];
+    code[0x100..0x103].copy_from_slice(&[1, 2, 3]);
+    new_mem.insert(10, code.clone());
+
+    let regs = kvm_regs { rsp: 0x9000, ..Default::default() };
+    let control = (0x37f, 0x1f80);
+    let differs = |new_mem: &BTreeMap<u64, Page>| {
+        let diff = compare::compare(
+            1 << 12,
+            0,
+            &regs,
+            control,
+            &regs,
+            control,
+            Returns::Integer,
+            &BTreeSet::from([4]),
+            &BTreeSet::from([4, 10]),
+            |pfn| old_mem.get(&pfn).cloned(),
+            |pfn| new_mem.get(&pfn).cloned(),
+            |pfn| before.get(&pfn).cloned(),
+            &puts,
+        );
+        !diff.is_same()
+    };
+    assert!(!differs(&new_mem));
+    code[9] = 0x55;
+    new_mem.insert(10, code);
+    assert!(differs(&new_mem));
 }

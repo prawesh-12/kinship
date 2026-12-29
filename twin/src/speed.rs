@@ -11,12 +11,10 @@
 //!   jnz loop
 //!   <- breakpoint at loop + 25
 
-use std::time::{Duration, Instant};
-
-use anyhow::bail;
+use anyhow::{bail, ensure};
 use kvm_ioctls::Kvm;
 
-use crate::machine::{self, Limits, Stop};
+use crate::machine::{self, Limits};
 use crate::memory::OnDemand;
 use crate::pages::{PAGE_SIZE, Put, Tape};
 use crate::state::State;
@@ -43,8 +41,8 @@ pub fn assemble_loop_stub(loop_va: u64, entry_va: u64) -> anyhow::Result<[u8; LO
     Ok(code)
 }
 
-/// Build the `State` modified to start at `loop_va` for `iterations` repetitions.
-fn loop_state(base: &State, loop_va: u64, iterations: u64) -> anyhow::Result<State> {
+/// `base` as the loop at `loop_va` begins: its arguments where the call does not change them.
+fn loop_state(base: &State, loop_va: u64) -> anyhow::Result<State> {
     let orig = base.regs()?;
     let mut regs = orig;
     regs.r12 = orig.rdi;
@@ -52,7 +50,6 @@ fn loop_state(base: &State, loop_va: u64, iterations: u64) -> anyhow::Result<Sta
     regs.r14 = orig.rdx;
     regs.r15 = orig.rcx;
     regs.rbx = orig.r8;
-    regs.rbp = iterations;
     regs.rip = loop_va;
     regs.rsp = orig.rsp.wrapping_add(8);
 
@@ -70,79 +67,52 @@ fn loop_state(base: &State, loop_va: u64, iterations: u64) -> anyhow::Result<Sta
     Ok(cloned)
 }
 
-fn run_iterations(
-    kvm: &Kvm,
-    base_state: &State,
-    mem_size: u64,
-    loop_va: u64,
-    iterations: u64,
-    tape: &mut Tape<'_>,
-    puts: &[Put],
-    limits: &Limits,
-) -> anyhow::Result<Duration> {
-    let state = loop_state(base_state, loop_va, iterations)?;
-    let bp = loop_va + LOOP_STUB_LEN as u64;
-    let mut mem = OnDemand::new(mem_size)?;
-    let start = Instant::now();
-    let ran = machine::run_on_demand(kvm, &mut mem, &state, bp, tape, puts, limits)?;
-    let elapsed = start.elapsed();
-    if !matches!(ran.stop, Stop::Returned) {
-        bail!("speed run did not return: {:?}", ran.stop);
-    }
-    Ok(elapsed)
+/// Where the loop goes, and what it calls.
+#[derive(Debug, Clone, Copy)]
+pub struct LoopPlace {
+    pub entry_va: u64,
+    pub loop_va: u64,
+    /// The same place in the machine's memory.
+    pub page: u64,
+    pub offset: usize,
 }
 
-/// Measure nanoseconds per call of a single version in a fresh twin using on-demand memory.
+/// Nanoseconds per call of each of `versions`, which take turns, so that a slow moment of the computer hits all.
 ///
-/// Requires a `repeatable` function with at most 5 integer/pointer arguments.
-/// Inserts the 25-byte loop stub at `(loop_pfn, loop_off)` corresponding to `loop_va`.
-#[allow(clippy::too_many_arguments)]
-pub fn measure_ns(
-    kvm: &Kvm,
-    base_state: &State,
-    mem_size: u64,
-    entry_va: u64,
-    loop_va: u64,
-    loop_pfn: u64,
-    loop_off: usize,
+/// Only for a function that does the same when it is called again, with at most five integer or pointer arguments.
+/// The [`LOOP_STUB_LEN`] bytes at `place` must be free in every version.
+pub fn measure(
+    state: &State,
+    memory: u64,
+    place: LoopPlace,
     tape: &mut Tape<'_>,
-    base_puts: &[Put],
+    versions: &[Vec<Put>],
     limits: &Limits,
-) -> anyhow::Result<f64> {
-    if loop_off + LOOP_STUB_LEN > PAGE_SIZE {
-        bail!("loop stub at offset {loop_off} crosses page boundary");
+) -> anyhow::Result<Vec<f64>> {
+    // One byte more: the end of the loop is a breakpoint, and must lie in the same page.
+    if place.offset + LOOP_STUB_LEN >= PAGE_SIZE {
+        bail!("the timing loop at {} crosses its page", place.offset);
     }
-    let stub = assemble_loop_stub(loop_va, entry_va)?;
-    let mut puts = base_puts.to_vec();
-    puts.push(Put {
-        page: loop_pfn,
-        offset: loop_off,
-        bytes: stub.to_vec(),
-    });
-
-    // Warm-up run (1 call) brings all required pages onto the tape.
-    let one = run_iterations(kvm, base_state, mem_size, loop_va, 1, tape, &puts, limits)?;
-    let one_ns = one.as_nanos().max(1) as f64;
-
-    // Pick iteration count targeting ~0.5 ms per run.
-    let target_ns = 500_000.0;
-    let iters = ((target_ns / one_ns).clamp(4.0, 200_000.0)) as u64;
-
-    let mut best_one = one;
-    let mut best_many = Duration::MAX;
-    for _ in 0..7 {
-        let d = run_iterations(kvm, base_state, mem_size, loop_va, iters, tape, &puts, limits)?;
-        if d < best_many {
-            best_many = d;
+    let stub = assemble_loop_stub(place.loop_va, place.entry_va)?;
+    let versions: Vec<Vec<Put>> = versions
+        .iter()
+        .map(|puts| {
+            let mut puts = puts.clone();
+            puts.push(Put { page: place.page, offset: place.offset, bytes: stub.to_vec() });
+            puts
+        })
+        .collect();
+    let kvm = Kvm::new()?;
+    let state = loop_state(state, place.loop_va)?;
+    let end = place.loop_va + LOOP_STUB_LEN as u64;
+    let mut best = vec![f64::INFINITY; versions.len()];
+    for _ in 0..3 {
+        for (puts, best) in versions.iter().zip(&mut best) {
+            let mut mem = OnDemand::new(memory)?;
+            let took = machine::time_loop_on_demand(&kvm, &mut mem, &state, end, tape, puts, limits)?;
+            *best = best.min(took);
         }
     }
-    for _ in 0..2 {
-        let d = run_iterations(kvm, base_state, mem_size, loop_va, 1, tape, &puts, limits)?;
-        if d < best_one {
-            best_one = d;
-        }
-    }
-
-    let net_ns = best_many.saturating_sub(best_one).as_nanos() as f64;
-    Ok(net_ns / (iters - 1) as f64)
+    ensure!(best.iter().all(|took| *took > 0.0), "a call is too short to be timed");
+    Ok(best)
 }

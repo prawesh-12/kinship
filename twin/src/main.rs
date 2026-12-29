@@ -216,6 +216,7 @@ fn main() -> anyhow::Result<()> {
                         apply_puts(pfn, &mut p, &puts_c);
                         Some(p)
                     },
+                    |pfn| base.get(&pfn).cloned(),
                     &puts,
                 )
             } else {
@@ -282,6 +283,7 @@ fn main() -> anyhow::Result<()> {
                     &touched,
                     old_reader,
                     new_reader,
+                    |pfn| ram.page(pfn).ok().flatten(),
                     &puts,
                 )
             } else {

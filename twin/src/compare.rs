@@ -87,7 +87,10 @@ fn put_mask(pfn: u64, puts: &[Put]) -> [bool; PAGE_SIZE] {
     mask
 }
 
-/// Compare two twins' registers and user-space memory.
+/// Compare two twins' registers and user-space memory. `before` gives a page as it was when the call began.
+///
+/// An address that only one twin has mapped is a difference only if its page was written: the machine's kernel maps a
+/// page of a file, and its neighbours, when code or data there is first used.
 #[allow(clippy::too_many_arguments)]
 pub fn compare(
     cr3: u64,
@@ -101,6 +104,7 @@ pub fn compare(
     new_touched: &BTreeSet<u64>,
     mut read_old: impl FnMut(u64) -> Option<Page>,
     mut read_new: impl FnMut(u64) -> Option<Page>,
+    mut before: impl FnMut(u64) -> Option<Page>,
     ignore_puts: &[Put],
 ) -> Diff {
     let register = compare_regs(old_regs, old_ctl, new_regs, new_ctl, returns);
@@ -161,8 +165,9 @@ pub fn compare(
             continue;
         }
 
-        let old_page = old_pfn.and_then(&mut read_old);
-        let new_page = new_pfn.and_then(&mut read_new);
+        // A page that a twin never touched is as it was.
+        let old_page = old_pfn.and_then(|pfn| read_old(pfn).or_else(|| before(pfn)));
+        let new_page = new_pfn.and_then(|pfn| read_new(pfn).or_else(|| before(pfn)));
         let p = old_page.as_deref().unwrap_or(&zero);
         let q = new_page.as_deref().unwrap_or(&zero);
 
@@ -173,6 +178,16 @@ pub fn compare(
 
         let old_mask = old_pfn.map(|pfn| put_mask(pfn, ignore_puts));
         let new_mask = new_pfn.map(|pfn| put_mask(pfn, ignore_puts));
+
+        if let (Some(pfn), None) | (None, Some(pfn)) = (old_pfn, new_pfn) {
+            let (now, mask) = if old_pfn.is_some() { (p, old_mask) } else { (q, new_mask) };
+            let unwritten = before(pfn).is_some_and(|was| {
+                (0..PAGE_SIZE).all(|i| now[i] == was[i] || mask.is_some_and(|mask| mask[i]))
+            });
+            if unwritten {
+                continue;
+            }
+        }
 
         for i in 0..PAGE_SIZE {
             if p[i] == q[i] {
