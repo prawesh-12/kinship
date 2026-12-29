@@ -12,7 +12,7 @@ use object::{Object, ObjectSection, ObjectSymbol, RelocationFlags, SectionKind, 
 use serde::{Deserialize, Serialize};
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
-const MAX_ALIGN: u64 = 16;
+const MAX_ALIGN: u64 = kinship_plan::door::ALIGNED as u64;
 const ALLOWED_HEADERS: &[&str] = &["stdint.h", "stddef.h", "immintrin.h"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -343,7 +343,7 @@ pub fn check(
                 "-fno-plt",
                 "-ffunction-sections",
                 "-mno-red-zone",
-                // Else gcc aligns every table of 32 bytes to 32, though nothing asked for it.
+                // Else gcc aligns large tables further than anything asked for.
                 "-malign-data=abi",
                 "-Werror=implicit-function-declaration",
                 "-c",
@@ -362,7 +362,7 @@ pub fn check(
     let obj_bytes = fs::read(&obj_path)?;
     let obj = object::File::parse(obj_bytes.as_slice()).context("parsing new.o")?;
     for section in obj.sections() {
-        // The block is put at a multiple of 16. For code more is only a wish for speed, for a constant it is a promise.
+        // The block is put at a multiple of this. For code more is only a wish for speed, for a constant it is a promise.
         if section.kind() != SectionKind::Text && section.align() > MAX_ALIGN {
             reasons.push(format!(
                 "section {} has alignment {} (max {MAX_ALIGN}): use unaligned loads",

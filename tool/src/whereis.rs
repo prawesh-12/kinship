@@ -7,6 +7,7 @@ use serde::Serialize;
 use virtax_host_module::Control;
 
 use crate::atlas;
+use crate::capture::is_door;
 use crate::host;
 use crate::layers;
 use crate::library::{Card, Library};
@@ -29,6 +30,7 @@ pub struct Place {
     #[serde(skip_serializing)]
     pub code: Vec<u8>,
     pub entry: usize,
+    /// Where the library's code ends, and that of every improvement so far.
     pub end: usize,
     pub family_count: usize,
 }
@@ -148,6 +150,14 @@ async fn find_in(
         }
         code[start..start + 4096].copy_from_slice(&seen[..]);
     }
+
+    // Said by the records, not by the bytes: new code may end in constants that are zero.
+    let end = of_parent
+        .iter()
+        .flat_map(|one| &one.edits)
+        .filter(|edit| edit.page == free_page && !is_door(edit))
+        .map(|edit| free_start + edit.offset as usize + edit.new.len())
+        .fold(end, usize::max);
 
     Ok(Place {
         function: RecFunction { file: card.file.clone(), name: card.name.clone(), build_id: lib.build_id },

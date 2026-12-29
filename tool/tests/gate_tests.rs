@@ -68,8 +68,8 @@ fn allows_jump_table_switch() {
 }
 
 #[test]
-fn refuses_aligned_32() {
-    let r = gate::check(&fixture("aligned-32.c"), &out_dir("align32"), 1900, Some(&basic_flags())).unwrap();
+fn refuses_aligned_64() {
+    let r = gate::check(&fixture("aligned-64.c"), &out_dir("align64"), 1900, Some(&basic_flags())).unwrap();
     assert!(!r.passed, "expected refusal: {r:?}");
     assert!(
         r.reasons.iter().any(|s| s.contains("alignment")),

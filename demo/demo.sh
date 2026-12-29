@@ -82,7 +82,7 @@ else
     export KINSHIP_FAKE="$work/turn"
     with="KINSHIP_FAKE=$KINSHIP_FAKE sh $DEMO/../tool/tests/fake.sh" author="recorded"
 fi
-accepted="$(show propose "$CARD" --with "$with" --author "$author" --room 940 | tail -n 1)"
+accepted="$(show propose "$CARD" --with "$with" --author "$author" --room 928 | tail -n 1)"
 [ -n "$accepted" ] || fail "no version was accepted"
 echo
 echo "One wrong version up close:"

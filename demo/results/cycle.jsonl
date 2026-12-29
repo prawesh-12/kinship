@@ -1,0 +1,5 @@
+{"function":null,"result":"adler32_z, crc32_z","round":1,"stage":"top"}
+{"function":"adler32_z","result":"accepted: /var/lib/kinship/tries/adler32_z/18","round":1,"stage":"propose"}
+{"function":"adler32_z","result":"adler32_z-1 is at 100","round":1,"stage":"rollout"}
+{"function":null,"result":"crc32_z, adler32_z, _PyEval_EvalFrameDefault","round":2,"stage":"top"}
+{"function":"crc32_z","result":"accepted: /var/lib/kinship/tries/crc32_z/6","round":2,"stage":"propose"}

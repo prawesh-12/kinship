@@ -22,12 +22,15 @@ pub enum NoDoor {
     NoRoom,
 }
 
-/// Where `length` bytes of new code can go: the first multiple of 16 after the library's last code byte at `end` and
+/// What new code may ask of its place: gcc aligns the 32-byte constants of AVX2 so.
+pub const ALIGNED: usize = 32;
+
+/// Where `length` bytes of new code can go: the first multiple of 32 after the library's last code byte at `end` and
 /// after everything put there before, all in one page. `code` is as in [`redirect`], read through every layer that a
 /// new improvement is made over, so that room once given is never given again.
 pub fn room(code: &[u8], end: usize, length: usize) -> Option<usize> {
     let used = code.iter().rposition(|&byte| byte != 0).map_or(0, |last| last + 1);
-    let at = used.max(end).next_multiple_of(16);
+    let at = used.max(end).next_multiple_of(ALIGNED);
     (length > 0 && at + length <= code.len() && at / PAGE == (at + length - 1) / PAGE).then_some(at)
 }
 
