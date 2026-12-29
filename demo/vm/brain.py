@@ -16,11 +16,26 @@ HOST = "127.0.0.1"
 PORT = 8902
 
 
+# A hard function takes a model more than ten minutes.
+PATIENCE = 1500
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         task = self.rfile.read(length)
-        done = subprocess.run(
+        try:
+            done = self.ask(task)
+        except subprocess.TimeoutExpired:
+            self.send_response(504)
+            self.end_headers()
+            return
+        self.send_response(200 if done.returncode == 0 else 502)
+        self.end_headers()
+        self.wfile.write(done.stdout if done.returncode == 0 else done.stderr)
+
+    def ask(self, task: bytes) -> subprocess.CompletedProcess:
+        return subprocess.run(
             [
                 "claude",
                 "-p",
@@ -35,16 +50,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ],
             input=task,
             capture_output=True,
-            timeout=600,
+            timeout=PATIENCE,
             cwd="/tmp",
         )
-        self.send_response(200 if done.returncode == 0 else 502)
-        self.end_headers()
-        self.wfile.write(done.stdout if done.returncode == 0 else done.stderr)
 
 
 def main() -> None:
-    server = http.server.HTTPServer((HOST, PORT), Handler)
+    server = http.server.ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"brain.py listening on http://{HOST}:{PORT}/ (model={MODEL})", flush=True)
     server.serve_forever()
 

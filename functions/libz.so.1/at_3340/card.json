@@ -1,0 +1,10 @@
+{
+  "file": "/usr/lib/x86_64-linux-gnu/libz.so.1",
+  "name": "at_3340",
+  "signature": "unsigned kinship_new(deflate_state *s, unsigned cur_match)",
+  "arguments": 2,
+  "returns": "integer32",
+  "repeatable": true,
+  "build_id": "a01740529db05d19952b4870bfbe06487a452ad6",
+  "about": "longest_match of zlib's deflate: the longest earlier text in the window that is the same as at strstart, looked for along the chain of prev that begins with cur_match. The result, match_start, and which of several equal matches is taken must be exactly the original's, or the compressed file differs. match_start is written only when a longer match than prev_length is found. Text compresses with chains of about 128 at level 6, and most candidates fail at the first comparison."
+}

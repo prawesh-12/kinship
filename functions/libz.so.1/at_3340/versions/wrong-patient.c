@@ -1,0 +1,56 @@
+/* From zlib's longest_match, zlib licence, and wrong on purpose: it searches on where the original gives up early. Files
+   get smaller and unpack right, but they are other files. */
+#include <stdint.h>
+
+typedef struct {
+    unsigned char unused1[0x50];
+    unsigned w_size;            /* 0x50, a power of 2 */
+    unsigned w_bits;
+    unsigned w_mask;            /* 0x58 */
+    unsigned unused2;
+    unsigned char *window;      /* 0x60: 2 * w_size bytes, and initialised at least 258 bytes behind the data */
+    unsigned long window_size;
+    uint16_t *prev;             /* 0x70: w_size entries */
+    unsigned char unused3[0xac - 0x78];
+    unsigned strstart;          /* 0xac */
+    unsigned match_start;       /* 0xb0: the one thing that is written */
+    unsigned lookahead;         /* 0xb4 */
+    unsigned prev_length;       /* 0xb8 */
+    unsigned max_chain_length;  /* 0xbc */
+    unsigned char unused4[0xcc - 0xc0];
+    unsigned good_match;        /* 0xcc */
+    int nice_match;             /* 0xd0 */
+} deflate_state;
+
+#define MAX_MATCH 258
+#define MIN_LOOKAHEAD 262
+
+unsigned kinship_new(deflate_state *s, unsigned cur_match) {
+    unsigned chain_length = s->max_chain_length;
+    unsigned char *scan = s->window + s->strstart;
+    int best_len = (int)s->prev_length;
+    int nice_match = s->nice_match;
+    unsigned limit = s->strstart > s->w_size - MIN_LOOKAHEAD ? s->strstart - (s->w_size - MIN_LOOKAHEAD) : 0;
+
+    if ((unsigned)nice_match > s->lookahead)
+        nice_match = (int)s->lookahead;
+    do {
+        unsigned char *match = s->window + cur_match;
+        /* The two bytes at the end of the best match so far, and the first two, must be the same. */
+        if (*(uint16_t *)(match + best_len - 1) != *(uint16_t *)(scan + best_len - 1) ||
+            *(uint16_t *)match != *(uint16_t *)scan)
+            continue;
+        /* The third is, since the hash is. Bytes behind the lookahead are compared too, up to MAX_MATCH. */
+        int len = 3;
+        while (len < MAX_MATCH && scan[len] == match[len])
+            len++;
+        if (len > best_len) {
+            s->match_start = cur_match;
+            best_len = len;
+            if (len >= nice_match)
+                break;
+        }
+    } while ((cur_match = s->prev[cur_match & s->w_mask]) > limit && --chain_length != 0);
+
+    return (unsigned)best_len <= s->lookahead ? (unsigned)best_len : s->lookahead;
+}

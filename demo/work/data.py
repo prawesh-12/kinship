@@ -22,14 +22,14 @@ from common import WORK, main, scratch
 
 SHARDS = 6
 PAGES = 60
-SKIPPED = {"script", "style", "noscript", "nav", "header", "footer"}
+SKIPPED = ["script", "style", "noscript", "nav", "header", "footer"]
 COMMON = set("the of and to a in is that for it as with be on by this are or an from at not you if".split())
 
 
 def make():
     """Six files of sixty pages. One page in five comes twice, under another address, as crawls have it."""
-    pages = sorted(path for root in ("/usr/share/doc/python3.14-doc", "/usr/share/doc/python3-doc", "/usr/share/doc/git-doc", "/usr/share/doc/git")
-                   for path in pathlib.Path(root).rglob("*.html") if path.is_file() and 4096 < path.stat().st_size < 400_000)
+    pages = [path for path in pathlib.Path("/usr/share/doc").rglob("*.html")
+             if path.is_file() and 4096 < path.stat().st_size < 400_000]
     pages = sorted({path.resolve() for path in pages})
     chance = random.Random(1)
     chosen = chance.sample(pages, SHARDS * PAGES)
@@ -66,12 +66,8 @@ def records(path):
 
 def text_of(page):
     tree = html.fromstring(page, parser=html.HTMLParser(encoding="utf-8"))
-    parts = []
-    for element in tree.iter(etree.Element):
-        if element.tag in SKIPPED or any(above.tag in SKIPPED for above in element.iterancestors()):
-            continue
-        parts.extend(part for part in (element.text, element.tail) if part)
-    return re.sub(r"\s+", " ", " ".join(parts)).strip()
+    etree.strip_elements(tree, etree.Comment, *SKIPPED, with_tail=False)
+    return " ".join(" ".join(tree.itertext()).split())
 
 
 def is_good(text):

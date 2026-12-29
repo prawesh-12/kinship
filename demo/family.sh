@@ -74,6 +74,8 @@ fi
 until vx machine exec "$parent_id" -- cat /progress 2>/dev/null; do
     if vx machine exec "$parent_id" -- cat /work/failed 2>/dev/null; then
         vx machine exec "$parent_id" -- tail -20 /work/made.txt >&2
+        vx machine stop "$parent_id" --force --wait || true
+        vx machine remove "$parent_id" --disks all || true
         exit 1
     fi
     sleep 3

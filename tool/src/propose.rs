@@ -65,7 +65,7 @@ fn sizes(seen: &BTreeMap<String, usize>) -> String {
 
 fn ask(command: &str, task: &str) -> anyhow::Result<String> {
     let mut child = Command::new("timeout")
-        .args(["600", "sh", "-c", command])
+        .args(["1800", "sh", "-c", command])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -79,7 +79,7 @@ fn ask(command: &str, task: &str) -> anyhow::Result<String> {
     let _ = writing.join();
     match done.status.code() {
         Some(0) => Ok(code_in(&String::from_utf8_lossy(&done.stdout))),
-        Some(124) => bail!("the proposer gave no answer within 10 minutes"),
+        Some(124) => bail!("the proposer gave no answer within 30 minutes"),
         _ => bail!("the proposer failed ({}): {}", done.status, String::from_utf8_lossy(&done.stderr).trim()),
     }
 }

@@ -300,6 +300,13 @@ impl Verdict {
         !self.different.is_empty() || !self.not_finished.is_empty()
     }
 
+    /// Nanoseconds of the original and of this version, for whoever writes the next one.
+    fn took(&self) -> String {
+        let pairs = self.nanoseconds.old.iter().zip(&self.nanoseconds.new);
+        let line = |((size, old), (_, new)): (&(u64, f64), &(u64, f64))| format!("size {size}: {old:.0} ns before, {new:.0} now");
+        format!("One call takes, at {}", pairs.map(line).collect::<Vec<_>>().join(", at "))
+    }
+
     /// Whether it is worth giving out: faster at one size, and slower at none that matters.
     pub fn gain(&self) -> Result<(), String> {
         let Some(faster) = &self.faster else {
@@ -311,8 +318,10 @@ impl Verdict {
         };
         let slow = faster.at_sizes_with_5_percent.iter().find(|(size, times)| *times < 0.97 && lost(*size) > DOOR_COST);
         match slow {
-            Some((size, times)) => Err(format!("it is slower at {size} bytes: {times:.2} times the speed")),
-            None if faster.best < 1.1 => Err(format!("it is not faster: at best {:.2} times the speed", faster.best)),
+            Some((size, times)) => Err(format!("it is slower at size {size}: {times:.2} times the speed. {}", self.took())),
+            None if faster.best < 1.1 => {
+                Err(format!("it is not faster: at best {:.2} times the speed. {}", faster.best, self.took()))
+            }
             None => Ok(()),
         }
     }
