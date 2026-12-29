@@ -1,6 +1,6 @@
 //! Stopping a scout at real calls (`Catch`, `Caught`, `LetOn` of its vmm) and judging new code on each of them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -8,7 +8,8 @@ use anyhow::{Context, bail, ensure};
 use kinship_plan::record::{PageEdit, Record};
 use kinship_twin::callfile::{CallFile, CallHeader, write_call_file};
 use kinship_twin::pages::{Page, Put, Source, Tape};
-use kinship_twin::speed::{self, LoopPlace};
+use kinship_twin::speed::{self, Kept, LoopPlace};
+use kinship_twin::walk;
 use kinship_twin::state::{State, Vector};
 use kinship_twin::{Call, Outcome, Returns, Version};
 use serde::{Deserialize, Serialize};
@@ -18,7 +19,7 @@ use virtax_vmm::{CatchRequest, CaughtRequest, LetOnRequest, Trap, caught_answer}
 use crate::apply::sha256_hex;
 use crate::edits;
 use crate::host;
-use crate::library::Card;
+use crate::library::{Card, Changes};
 use crate::output;
 use crate::scout::Scout;
 use crate::whereis::Place;
@@ -39,8 +40,6 @@ const TIMED: usize = 3;
 const TIMED_WITHOUT_SIZE: usize = 30;
 /// Nanoseconds that a call may lose: the jump through the door costs about one, whatever the new code does.
 const DOOR_COST: f64 = 2.0;
-/// Bytes at the end of the free place that the timing loop needs: it is never given to new code.
-pub const LOOP_ROOM: usize = speed::LOOP_STUB_LEN + 1;
 
 /// Where the calls of a function arrive in one scout.
 #[derive(Debug, Clone, Copy)]
@@ -546,22 +545,29 @@ impl<'a> Judging<'a> {
         if self.candidates.is_empty() || !self.card.repeatable || self.card.arguments > 5 || timed >= enough {
             return Ok(());
         }
-        let offset = 4096 - LOOP_ROOM;
-        let page = self.place.free_page;
-        let used = versions.iter().flat_map(|one| &one.puts);
-        let free = tape.page(page)?.is_some_and(|bytes| bytes[offset..].iter().all(|byte| *byte == 0))
-            && used.filter(|put| put.page == page).all(|put| put.offset + put.bytes.len() <= offset);
-        ensure!(free, "the last {LOOP_ROOM} bytes of the free place are in use");
-
-        let entry_va = call.state.regs()?.rip;
-        let loop_va = entry_va - self.place.entry as u64 + (self.place.free_start() + offset) as u64;
-        let place = LoopPlace { entry_va, loop_va, page, offset };
+        let kept = kept(self.card, &call.state, tape)?;
+        let place = self.room_for_the_loop(&call.state, tape)?;
         let all: Vec<_> = [old].into_iter().chain(versions).map(|one| (one.puts.clone(), one.begins)).collect();
-        let times = speed::measure(&call.state, call.memory, place, tape, &all, &kinship_twin::default_limits())?;
+        let limits = kinship_twin::default_limits();
+        let times = speed::measure(&call.state, call.memory, place, tape, &all, &kept, &limits)?;
         for (found, new) in self.found.iter_mut().zip(&times[1..]) {
             found.times.entry(kind).or_default().push((size.unwrap_or(0), times[0], *new));
         }
         Ok(())
+    }
+
+    /// A page of the library that no twin of this call has touched: its bytes are not needed.
+    fn room_for_the_loop(&self, state: &State, tape: &mut Tape<'_>) -> anyhow::Result<LoopPlace> {
+        let touched: BTreeSet<u64> = tape.recorded().map(|(page, _)| page).collect();
+        let (entry_va, sregs) = (state.regs()?.rip, state.sregs()?);
+        let library = entry_va - self.place.entry as u64;
+        let pages = (0..(self.place.code.len() / 4096) as u64).rev().map(|number| library + number * 4096);
+        let mapped = pages.filter_map(|va| {
+            let page = walk::translate(|page| tape.copy_page(page).ok().flatten(), sregs.cr3, sregs.cr4, va)?;
+            Some(LoopPlace { entry_va, loop_va: va, page })
+        });
+        let mut free = mapped.filter(|place| !touched.contains(&place.page) && place.page != self.place.free_page);
+        free.next().context("the call touches every page of the library that is in memory")
     }
 
     fn verdicts(mut self, scout: &str) -> Vec<Verdict> {
@@ -610,6 +616,19 @@ impl<'a> Judging<'a> {
             })
             .collect()
     }
+}
+
+/// What the card says a call changes, as it is before this one.
+fn kept(card: &Card, state: &State, tape: &mut Tape<'_>) -> anyhow::Result<Vec<Kept>> {
+    let one = |changes: &Changes| {
+        let mut address = argument(state, changes.argument)?;
+        if let Some(at) = changes.pointer_at {
+            let pointer = speed::read(tape, state, address.wrapping_add(at), 8)?;
+            address = u64::from_le_bytes(pointer.try_into().ok().context("a pointer has 8 bytes")?);
+        }
+        Ok(Kept { address, bytes: speed::read(tape, state, address, changes.bytes)? })
+    };
+    card.changes.iter().map(one).collect()
 }
 
 fn mean(calls: &[(u64, f64, f64)], of: impl Fn(&(u64, f64, f64)) -> f64) -> f64 {

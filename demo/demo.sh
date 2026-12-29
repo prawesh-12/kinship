@@ -1,15 +1,18 @@
 #!/bin/bash
-# The whole story in seven parts, on the family that family.sh made. Stops for Enter between the parts.
-# The versions it proposes are played back from this repository. With --model, a model writes them, through brain.py.
+# The story in eight parts: machines of coding agents, and the function they all spend the most time in. Needs
+# `family.sh 5 agent`. With `family.sh 3 data` and `family.sh 1 rl`, too, part 6 shows how one version reaches them.
+# Stops for Enter between the parts. The versions are played back from this repository: they were written by Claude, and
+# one is wrong. With --model, a model writes them now, through brain.py.
 #
 # Usage:
 #   demo.sh [--auto] [--model]    (--auto: no stops, and it fails when a part does not show what it should)
 #
 # Optional env vars:
-#   AWAKE  How many forks run (default: 5, all others sleep)
+#   AWAKE  How many of the agents' machines run (default: 3, all others sleep)
 
 set -euo pipefail
 
+export KINSHIP_FAMILY=agent
 # shellcheck source=lib.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
@@ -21,8 +24,9 @@ for word in "$@"; do
         *) fail "usage: demo.sh [--auto] [--model]" ;;
     esac
 done
-AWAKE="${AWAKE:-5}"
-CARD="$FUNCTIONS/adler32_z/card.json"
+AWAKE="${AWAKE:-3}"
+GIT="$DEMO/../functions/git/at_374dc0"
+CARD="$GIT/card.json"
 work="$(mktemp -d)"
 born=""
 cleanup() {
@@ -38,95 +42,105 @@ part() {
 }
 
 show() {
-    echo "\$ kinship ${*//$FUNCTIONS\//}" >&2
+    echo "\$ kinship ${*//$DEMO\/..\//}" >&2
     "$K" "$@"
 }
 
 running=("${forks[@]:0:$AWAKE}")
 sleeper="${forks[$AWAKE]:-}"
+[ -n "$sleeper" ] || fail "one of the agents' machines must sleep: make the family with more than $AWAKE"
 
-# One line for each running fork, and what the family unzips in all. Sets `family`.
 table() {
     local id line
-    family=0
     for id in "${running[@]}"; do
         line="$(timeout 20 vx machine exec "$id" -- cat /progress)"
         echo "$id  $line"
         [[ "$line" == *wrong=0 ]] || fail "$id has wrong results"
-        family=$((family + $(sed 's/.*unpack=\([0-9]*\).*/\1/' <<< "$line")))
     done
-    echo "the family unzips $family MB/s"
 }
 
-for id in $("$K" status --json | jq -r '.[] | select(.share > 0) | .id'); do
-    "$K" withdraw "$id" > /dev/null
+others=()
+for name in data rl; do
+    if [ -f "$HOME/family-$name.json" ]; then others+=("$name"); fi
 done
+# Every family begins without improvements, and the others sleep until they are needed.
+for name in agent "${others[@]}"; do
+    export KINSHIP_FAMILY=$name
+    for id in $("$K" status --json | jq -r '.[] | select(.share > 0) | .id'); do "$K" withdraw "$id" > /dev/null; done
+done
+in_family() { (KINSHIP_FAMILY=$1; . "$DEMO/lib.sh"; shift; "$@"); }
+for name in "${others[@]}"; do in_family "$name" only 0; done
+export KINSHIP_FAMILY=agent
 only "$AWAKE"
-sleep 5
+sleep 3
 declare -A before
 for id in "${running[@]}"; do before[$id]="$(number "$id" total)"; done
 
-part "1. A family at work: copies of one machine, all running the same code from the same memory"
+part "1. Coding agents' machines, all forks of one: each installs packages, clones, unpacks and tests, in its own order"
 table
-slow=$family
+echo "The same four tasks take $(same_tasks "${running[0]}" | tee "$work/slow") s of processor time."
 
-part "2. Where does the whole family spend its time?"
-show top --seconds 10 | head -9 | tee "$work/top"
-grep -q 'adler32_z' "$work/top" || fail "top does not name adler32_z"
+part "2. Where do all of them spend their time?"
+show top --seconds 15 | head -9 | tee "$work/top"
+grep -q 'at_374dc0' "$work/top" || fail "top does not name at_374dc0, git's SHA-1"
+echo "git's SHA-1 has no name in the file, so kinship calls it by its place. It looks for collision attacks as it hashes."
 
-part "3. Faster versions, each judged against the original on live calls in copies of a held machine"
+part "3. A faster version: first its own check, then live calls, in copies of a machine that is held"
 if [ $MODEL -eq 1 ]; then
     with="curl -sf --data-binary @- http://10.0.2.2:8902/" author="a model"
 else
-    echo "(recorded versions, judged live)"
-    export KINSHIP_FAKE="$work/turn"
-    with="KINSHIP_FAKE=$KINSHIP_FAKE sh $DEMO/../tool/tests/fake.sh" author="recorded"
+    echo "(two recorded versions, judged live. The first no longer sees the attacks)"
+    with="$DEMO/recorded.sh $work/turn $GIT/versions/wrong-blind.c $GIT/versions/ai.c" author="claude-opus-5-6, recorded"
 fi
-accepted="$(show propose "$CARD" --with "$with" --author "$author" --room 928 | tail -n 1)"
+accepted="$(show propose "$CARD" --with "$with" --author "$author" --calls 200 | tail -n 1)"
 [ -n "$accepted" ] || fail "no version was accepted"
-echo
-echo "One wrong version up close:"
-mkdir "$work/wrong-final"
-"$K" gate "$CARD" "$FUNCTIONS/adler32_z/versions/wrong-final.c" -o "$work/wrong-final"
-code=0
-show judge "$CARD" "$work/wrong-final/new.bin" --calls 300 || code=$?
-[ $code -eq 1 ] || fail "wrong-final was not refused (exit $code)"
 
 part "4. First one machine, then all, while they work"
 minutes=$((1 - AUTO))
 id="$(show rollout "$CARD" "$accepted" --minutes $minutes --check "grep -q 'wrong=0\$' /progress" --json | jq -r .id)"
-sleep 3
-table
-[ "$family" -gt $((slow * 5 / 4)) ] || fail "the family unzips $family MB/s, and $slow before"
 for one in "${running[@]}"; do
     expect "$id" "$one" has_it
-    [ "$(number "$one" total)" -gt "${before[$one]}" ] || fail "$one began its count again"
+    [ "$(number "$one" total)" -ge "${before[$one]}" ] || fail "$one began its count again"
 done
+table
+echo "The same four tasks took $(cat "$work/slow") s, and take $(same_tasks "${running[0]}" | tee "$work/fast") s now."
+jq -en "$(cat "$work/fast") < $(cat "$work/slow") * 0.98" > /dev/null || fail "the tasks are not faster"
 
-part "5. A fork that slept wakes with it. A new fork of the old point has it from birth"
-if [ -n "$sleeper" ]; then
-    wake "$sleeper"
-    expect "$id" "$sleeper" has_it
-    echo "$sleeper woke:  $(vx machine exec "$sleeper" -- cat /progress)"
-    sleep_now "$sleeper"
-fi
+part "5. A machine that slept wakes with it. A new fork of the old point has it from birth"
+wake "$sleeper"
+expect "$id" "$sleeper" has_it
+echo "$sleeper woke:  $(vx machine exec "$sleeper" -- cat /progress)"
+sleep_now "$sleeper"
 born="$(fork_of "$(jq -r .point "$FAMILY")" "$(jq -r .frozen "$FAMILY")" "demo-$$")"
 expect "$id" "$born" has_it
-sleep 3
 echo "$born is new:  $(vx machine exec "$born" -- cat /progress)"
 remove "$born"
 born=""
 
-part "6. One command takes it back, one gives it again"
+part "6. One version for every family that has the same git, each after live calls of its own"
+sleep_now "${running[@]:1}"
+for name in "${others[@]}"; do in_family "$name" only 1; done
+code=0
+show spread "$id" --minutes 0 --calls 100 || code=$?
+echo "(exit $code: 0 when every one has it. The data family has no git)"
+if [ -f "$HOME/family-rl.json" ]; then
+    KINSHIP_FAMILY=rl "$K" status --json | jq -e '[.[] | select(.share == 100)] | length > 0' > /dev/null || fail "the rl family did not get it"
+    echo
+    echo "RL rollouts live for a second or two, and are born with it:"
+    KINSHIP_FAMILY=rl "$DEMO/rollouts.py" 30 3
+fi
+for name in "${others[@]}"; do in_family "$name" only 0; done
+only "$AWAKE"
+
+part "7. One command takes it back, one gives it again"
 show withdraw "$id" | head -1
 for one in "${running[@]}"; do expect "$id" "$one" not_chosen; done
-sleep 3
-table
 show share "$id" 100
 for one in "${running[@]}"; do expect "$id" "$one" has_it; done
+table
 
-part "7. Judging goes on, on calls that nobody has seen yet"
-show watch "$id" --once --calls 300
+part "8. Judging goes on, on calls that nobody has seen yet"
+show watch "$id" --once --calls 200
 show status "$id"
 
 echo

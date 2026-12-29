@@ -212,13 +212,24 @@ fn callfile_round_trip() {
 }
 
 #[test]
-fn speed_loop_stub_encoding() {
-    let stub = kinship_twin::speed::assemble_loop_stub(0x1000, 0x1040).unwrap();
-    assert_eq!(stub.len(), 25);
-    assert_eq!(stub[15], 0xe8); // call rel32
-    let disp = i32::from_le_bytes(stub[16..20].try_into().unwrap());
-    assert_eq!(0x1000 + 20 + disp as i64, 0x1040);
-    assert_eq!(&stub[20..25], &[0x48, 0xff, 0xcd, 0x75, 0xe7]);
+fn the_timing_loop_calls_and_finds_what_it_puts_back() {
+    use kinship_twin::speed::{Kept, assemble};
+    let (page, end) = assemble(0x1000, 0x5040, &[]).unwrap();
+    assert_eq!((page.len(), end), (4096, 29));
+    assert_eq!(page[15], 0xe8); // call rel32
+    let far = i32::from_le_bytes(page[16..20].try_into().unwrap());
+    assert_eq!(0x1000 + 20 + i64::from(far), 0x5040);
+    assert_eq!(i32::from_le_bytes(page[25..29].try_into().unwrap()), -29);
+
+    let kept = [Kept { address: 0x7000, bytes: (0..12).collect() }];
+    let (page, _) = assemble(0x1000, 0x5040, &kept).unwrap();
+    assert_eq!(page[..2], [0x48, 0xbf]);
+    let first = 13 + 4 + i32::from_le_bytes(page[13..17].try_into().unwrap()) as usize;
+    assert_eq!(page[first..], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    // The last four bytes: read and written without the prefix of 64 bits.
+    assert_eq!(page[24..26], [0x8b, 0x05]);
+    assert_eq!(page[30..36], [0x89, 0x87, 8, 0, 0, 0]);
+    assert!(assemble(0x1000, 0x5040, &[Kept { address: 0, bytes: vec![0; 3000] }]).is_err());
 }
 
 #[test]

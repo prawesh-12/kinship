@@ -19,3 +19,14 @@ SPDX-License-Identifier = "Apache-2.0"
 path = "functions/libz.so.1/*/old.c"
 SPDX-FileCopyrightText = ["1995-2024 Mark Adler", "2026 the Kinship authors"]
 SPDX-License-Identifier = "Zlib"
+
+[[annotations]]
+path = ["functions/libz.so.1/*/check.c", "functions/libz.so.1/*/reference/**"]
+SPDX-FileCopyrightText = ["1995-2024 Jean-loup Gailly and Mark Adler", "2026 the Kinship authors"]
+SPDX-License-Identifier = "Zlib"
+
+# git's SHA-1 is sha1dc. The versions by hand are made from it, and so is the wrong one.
+[[annotations]]
+path = ["functions/git/*/old.c", "functions/git/*/check.c", "functions/git/*/reference/**", "functions/git/*/versions/good.c", "functions/git/*/versions/wrong-blind.c"]
+SPDX-FileCopyrightText = ["2017 Marc Stevens and Dan Shumow", "2026 the Kinship authors"]
+SPDX-License-Identifier = "MIT"

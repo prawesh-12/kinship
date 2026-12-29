@@ -11,7 +11,7 @@ use kinship_plan::door;
 use virtax_host_module::Control;
 
 use crate::apply;
-use crate::capture::{self, Candidate, LOOP_ROOM, Verdict};
+use crate::capture::{self, Candidate, Verdict};
 use crate::gate;
 use crate::host::{self, TRIES};
 use crate::library::Card;
@@ -184,7 +184,7 @@ pub async fn propose(
     let records = apply::load_all_records()?;
     let place = whereis::find(control, card, &records, None, None).await?;
     let free = door::room(&place.code, place.end, 1).context("the library's last page has no free place left")?;
-    let room = (4096 - free % 4096).saturating_sub(LOOP_ROOM).min(asked.room);
+    let room = (4096 - free % 4096).min(asked.room);
 
     let scout = scout::get(Origin::FamilyOf(&place.machine)).await?;
     let flags = cpu_flags(&scout)?;

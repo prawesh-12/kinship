@@ -52,6 +52,15 @@ rate() {
     done | sort -n | sed -n 3p
 }
 
+# same_tasks MACHINE: the processor seconds that the same four tasks of an agent take, with the machine's own work paused.
+same_tasks() {
+    vx machine exec "$1" -- sh -c '
+        touch /work/pause
+        for i in $(seq 60); do [ /progress -nt /work/pause ] && break; sleep 1; done
+        python3 /work/agent.py same 1
+        rm -f /work/pause' | jq '[.[].processor_s] | add * 100 | round / 100'
+}
+
 # state ID MACHINE: what the machine's memory has of the improvement.
 state() {
     "$K" status "$1" --json | jq -r --arg id "$2" '.[0].machines[] | select(.id == $id) | .state'

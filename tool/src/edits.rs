@@ -5,7 +5,6 @@ use anyhow::{Context, anyhow, ensure};
 use kinship_plan::door;
 use kinship_plan::record::PageEdit;
 
-use crate::capture::LOOP_ROOM;
 use crate::whereis::Place;
 
 /// Truncate function name to fit the host module's 63-byte layer name limit.
@@ -29,9 +28,9 @@ pub struct Edits {
 /// The edits that put `new_code` into use at `place`.
 pub fn edits(place: &Place, new_code: &[u8], id: &str) -> anyhow::Result<Edits> {
     let length = new_code.len();
-    let free = door::room(&place.code, place.end, length + LOOP_ROOM).with_context(|| {
+    let free = door::room(&place.code, place.end, length).with_context(|| {
         let from = door::room(&place.code, place.end, 1).unwrap_or(place.code.len());
-        let left = (place.code.len() - from).saturating_sub(LOOP_ROOM);
+        let left = place.code.len() - from;
         format!("the new code has {length} bytes, and only {left} are free after the library's code")
     })?;
 

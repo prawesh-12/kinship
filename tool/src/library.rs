@@ -18,11 +18,26 @@ pub struct Card {
     #[serde(default)]
     pub size_argument: Option<usize>,
     pub returns: String,
+    /// Whether a call does the same again, once `changes` is as it was: only then it can be timed.
     pub repeatable: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<Changes>,
     pub about: String,
     /// The one build of the library this is about: needed for a function without a name, which is known by its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_id: Option<String>,
+}
+
+/// Bytes that a call changes and reads, so that the next call would do something else.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Changes {
+    /// They lie where this argument points to,
+    pub argument: usize,
+    /// or where the pointer points to that lies there, this far behind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer_at: Option<u64>,
+    pub bytes: usize,
 }
 
 impl Card {
