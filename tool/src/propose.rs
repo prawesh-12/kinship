@@ -101,13 +101,16 @@ fn last_try(dir: &Path) -> usize {
     entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok()).max().unwrap_or(0)
 }
 
-/// What the task text tells of the last tries before number `first`, from their folders.
-fn told_before(all: &Path, first: usize) -> Vec<String> {
+/// What the task text tells of this author's last tries before number `first`, from their folders.
+fn told_before(all: &Path, first: usize, author: &str) -> Vec<String> {
     let told = |number: usize| {
         let read = |name: &str| fs::read_to_string(all.join(number.to_string()).join(name)).ok();
-        Some(format!("Try {number}: {}\nIts code:\n{}", read("reason.txt")?.trim(), read("new.c")?))
+        let is_theirs = read("author.txt")?.trim() == author;
+        is_theirs.then_some(format!("Try {number}: {}\nIts code:\n{}", read("reason.txt")?.trim(), read("new.c")?))
     };
-    (first.saturating_sub(TOLD)..first).filter_map(told).collect()
+    let mut last: Vec<String> = (1..first).rev().filter_map(told).take(TOLD).collect();
+    last.reverse();
+    last
 }
 
 struct Loop<'a> {
@@ -205,7 +208,7 @@ pub async fn propose(
     host::make_state_dir()?;
     let all = PathBuf::from(TRIES).join(&card.name);
     let first = last_try(&all) + 1;
-    let mut earlier: Vec<String> = if asked.go_on { told_before(&all, first) } else { Vec::new() };
+    let mut earlier: Vec<String> = if asked.go_on { told_before(&all, first, asked.author.unwrap_or(asked.command)) } else { Vec::new() };
     let mut accepted: Option<(f64, PathBuf)> = None;
 
     for number in first..first + asked.tries {

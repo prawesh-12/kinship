@@ -280,7 +280,11 @@ pub async fn set_share(control: &Control, id: &str, share: u8) -> anyhow::Result
     }
     records[at].share = share.min(100);
     record::keep(Path::new(RECORDS), &records[at])?;
-    let settled = wait_settled(control, id, Duration::from_secs(60))?;
+    let mut settled = wait_settled(control, id, Duration::from_secs(60))?;
+    // A machine that wrote to such a page itself sees no layer there.
+    if !status::fix(control, &records, id).await?.is_empty() {
+        settled = wait_settled(control, id, Duration::from_secs(5))?;
+    }
     // What rests on it and is given out comes back with it.
     for higher in resting_on(&records, id).iter().skip(1) {
         wait_settled(control, higher, Duration::from_secs(60))?;

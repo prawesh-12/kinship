@@ -187,9 +187,14 @@ def memory():
     return {"shared_kib": pages * 4, "written_into_each_kib": pages * 4 * len(FORKS), "machines": len(FORKS)}
 
 
+JUDGEMENTS = 30
+JUDGED_CALLS = 1000
+
+
 def judge():
-    """How many live calls until each wrong version is caught, each time on another moment of the family's work."""
-    lib("only 5")
+    """Which live calls show each wrong version, in judgements at other moments of the family's work, and how often a
+    judgement of only so many calls would have missed it."""
+    lib("only 3")
     found = {}
     with tempfile.TemporaryDirectory() as made:
         for function in ("adler32_z", "crc32_z"):
@@ -200,15 +205,21 @@ def judge():
                 (pathlib.Path(made) / source.stem).mkdir()
                 kinship("gate", card, source, "-o", pathlib.Path(made) / source.stem)
             bins = [pathlib.Path(made) / source.stem / "new.bin" for source in wrong]
-            first = {source.stem: [] for source in wrong}
-            for turn in range(10):
-                verdicts = kinship("judge", card, *bins, "--from", FORKS[turn % 5], "--calls", 300, ok=(0, 1))
+            shown = {source.stem: [] for source in wrong}
+            for turn in range(JUDGEMENTS):
+                verdicts = kinship("judge", card, *bins, "--from", FORKS[turn % 3], "--calls", JUDGED_CALLS, ok=(0, 1))
                 for source, verdict in zip(wrong, verdicts):
-                    issues = verdict["different"] + verdict["not_finished"]
-                    first[source.stem].append(min((one["call"] for one in issues), default=None))
-            for name, calls in first.items():
-                caught = [one for one in calls if one is not None]
-                found[f"{function} {name}"] = {"first_wrong_call": middle(caught) if caught else None, "missed": calls.count(None)}
+                    shown[source.stem].append(sorted(one["call"] for one in verdict["different"] + verdict["not_finished"]))
+                print(function, turn + 1, {name: len(calls[-1]) for name, calls in shown.items()}, file=sys.stderr, flush=True)
+            for name, all_of_them in shown.items():
+                first = [calls[0] if calls else None for calls in all_of_them]
+                caught = [one for one in first if one is not None]
+                missed = {}
+                for calls in (100, 300, 1000):
+                    windows = [(shows, at) for shows in all_of_them for at in range(0, JUDGED_CALLS, calls) if at + calls <= JUDGED_CALLS]
+                    missed[f"{calls}_calls"] = [sum(not any(at <= one < at + calls for one in shows) for shows, at in windows), len(windows)]
+                found[f"{function} {name}"] = {"judgements": JUDGEMENTS, "calls_each": JUDGED_CALLS, "first_wrong_call": middle(caught) if caught else None,
+                                               "wrong_calls": sum(map(len, all_of_them)), "missed_of": missed}
     return found
 
 

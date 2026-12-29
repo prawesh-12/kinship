@@ -63,7 +63,8 @@ wake "$one"
 new "$one" "given while the fork slept"
 # Its next task may take some seconds. After a restart the count would be small.
 for _ in $(seq 30); do
-    after="$(number "$one" total)"
+    # Right after it woke a machine may not answer yet.
+    after="$(number "$one" total)" || after=0
     [ "$after" -gt "$before" ] && break
     sleep 1
 done

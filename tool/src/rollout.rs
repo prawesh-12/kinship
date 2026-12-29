@@ -17,6 +17,11 @@ use crate::scout;
 use crate::status;
 use crate::whereis;
 
+/// Calls that a version is judged on before every machine gets it, with those of its first verdict. A version that is
+/// wrong in 1 call of 100 passes 300 calls about once in 20 times, and 1,000 once in 20,000. See the README for what
+/// was measured.
+const BEFORE_ALL: usize = 1000;
+
 pub struct Plan<'a> {
     pub steps: &'a [u8],
     pub minutes: u64,
@@ -34,12 +39,14 @@ pub struct Plan<'a> {
 pub async fn rollout(control: &Control, card: &Card, dir: &Path, plan: &Plan<'_>) -> anyhow::Result<String> {
     ensure!(!plan.steps.is_empty(), "a rollout needs at least one step");
     let verdict = dir.join("verdict.json");
+    let mut judged = 0;
     if !plan.unjudged {
         let raw = std::fs::read(&verdict).with_context(|| format!("reading {}", verdict.display()))?;
         let found: Verdict = serde_json::from_slice(&raw).with_context(|| format!("parsing {}", verdict.display()))?;
         if let Err(why) = found.gain() {
             bail!("not worth giving out: {why}");
         }
+        judged = found.judged;
     }
     let author = std::fs::read_to_string(dir.join("author.txt")).unwrap_or_else(|_| "unknown".into());
     let verdict = (!plan.unjudged).then_some(verdict.as_path());
@@ -48,7 +55,7 @@ pub async fn rollout(control: &Control, card: &Card, dir: &Path, plan: &Plan<'_>
     let applied = apply::apply(control, card, &new, 0, None, author.trim(), verdict, plan.unjudged, plan.machine).await?;
     let id = applied.id;
 
-    let Err(why) = steps(control, card, &id, plan).await else { return Ok(id) };
+    let Err(why) = steps(control, card, &id, plan, judged).await else { return Ok(id) };
     let what = why.to_string();
     match apply::withdraw(control, &id).await {
         Ok(_) => {
@@ -73,9 +80,10 @@ fn reaching(records: &[Record], record: &Record, relatives: &[String], least: u8
     (least..100).find(|share| reached(records, record, relatives, *share) > 0).unwrap_or(100)
 }
 
-async fn steps(control: &Control, card: &Card, id: &str, plan: &Plan<'_>) -> anyhow::Result<()> {
+async fn steps(control: &Control, card: &Card, id: &str, plan: &Plan<'_>, mut judged: usize) -> anyhow::Result<()> {
     let mut last = None;
     let mut had = 0;
+    let mut had_share = 0;
     for (number, step) in plan.steps.iter().enumerate() {
         let records = apply::load_all_records()?;
         let record = records.iter().find(|one| one.id == id).context("its record is gone")?;
@@ -87,6 +95,12 @@ async fn steps(control: &Control, card: &Card, id: &str, plan: &Plan<'_>) -> any
             continue;
         }
         had = now;
+        if used == 100 && judged < BEFORE_ALL {
+            eprintln!("{id}: {judged} calls judged so far, and {BEFORE_ALL} are needed before all get it");
+            let (verdict, from) = judge_again(control, card, &records, record, (BEFORE_ALL - judged).max(capture::LEAST_CALLS), last.as_deref()).await?;
+            last = from;
+            judged += passed(id, had_share, &verdict)?;
+        }
         let mut before = Before::new(&record.parent)?;
 
         let (has_it, running, seconds) = apply::set_share(control, id, used).await?;
@@ -109,19 +123,26 @@ async fn steps(control: &Control, card: &Card, id: &str, plan: &Plan<'_>) -> any
 
         let (verdict, from) = judge_again(control, card, &records, record, plan.calls, last.as_deref()).await?;
         last = from;
-        let file = apply::improvement_dir(id).join(format!("verdict-{used}.json"));
-        std::fs::write(&file, serde_json::to_vec_pretty(&verdict)?)?;
-        apply::log(id, "rollout", "judged", json!({ "verdict": file, "accepted": verdict.accepted }))?;
-        eprintln!("{}", verdict.text());
-        if verdict.is_refused() {
-            bail!("at share {used}: {}", verdict.smallest_issue().map(|issue| issue.text()).unwrap_or_default());
-        }
-        if !verdict.accepted {
-            let told = format!("at share {used}: only {} of {} calls were judged", verdict.judged, verdict.calls);
-            return Err(CannotJudge(told).into());
-        }
+        judged += passed(id, used, &verdict)?;
+        had_share = used;
     }
     Ok(())
+}
+
+/// Keeps and logs a verdict at `share`. Gives how many calls it judged, or why the rollout ends here.
+fn passed(id: &str, share: u8, verdict: &Verdict) -> anyhow::Result<usize> {
+    let file = apply::improvement_dir(id).join(format!("verdict-{share}.json"));
+    std::fs::write(&file, serde_json::to_vec_pretty(verdict)?)?;
+    apply::log(id, "rollout", "judged", json!({ "verdict": file, "accepted": verdict.accepted, "calls": verdict.judged }))?;
+    eprintln!("{}", verdict.text());
+    if verdict.is_refused() {
+        bail!("at share {share}: {}", verdict.smallest_issue().map(|issue| issue.text()).unwrap_or_default());
+    }
+    if !verdict.accepted {
+        let told = format!("at share {share}: only {} of {} calls were judged", verdict.judged, verdict.calls);
+        return Err(CannotJudge(told).into());
+    }
+    Ok(verdict.judged)
 }
 
 /// Judges what was given out on fresh calls of a new scout, from a relative that is not `not`. Gives that relative.

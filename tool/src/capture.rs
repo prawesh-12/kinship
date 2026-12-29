@@ -25,7 +25,7 @@ use crate::scout::Scout;
 use crate::whereis::Place;
 
 /// Fewer judged calls than this never make a verdict.
-const LEAST_CALLS: usize = 100;
+pub const LEAST_CALLS: usize = 100;
 /// How many times more stops than judged calls are made, to meet the rare sizes too.
 const MOST_STOPS_FOR_A_CALL: usize = 50;
 /// Of the calls of a function without a size one in so many is judged, by chance: a row of calls is all of one kind, such

@@ -8,7 +8,7 @@ use virtax_host_module::Control;
 use virtax_vmm::{MendRequest, mend_request};
 
 use crate::capture::is_door;
-use crate::{host, vx};
+use crate::{host, layers, vx};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MachineState {
@@ -132,12 +132,29 @@ fn state(
             return Ok("not_known");
         }
     }
-    let in_chain = record.layers.last().is_some_and(|door| region.under.contains(door));
-    Ok(match (wanted, in_chain) {
-        (true, true) => "own_copy",
-        (true, false) => "waiting",
-        (false, _) => "not_chosen",
+    Ok(match wanted {
+        true if hides(control, record, region)? => "own_copy",
+        true => "waiting",
+        false => "not_chosen",
     })
+}
+
+/// Whether the machine itself has a page of `record`'s door, above the shared layers. Asked of the host module: the
+/// worker's file says a moment later than the memory which layers a machine has, and to write into a machine that only
+/// waits for its layer would hide every later improvement from it.
+fn hides(control: &Control, record: &Record, region: &host::Region) -> anyhow::Result<bool> {
+    let regions = control.regions()?.context("this host module cannot list its regions")?;
+    let own = regions.iter().find(|one| one.region.to_string() == region.name).map(|one| one.own.to_string());
+    let its_own = region.under.iter().skip_while(|layer| **layer != record.parent).skip(1);
+    for layer in its_own.filter(|layer| !layer.starts_with("kin-")).cloned().chain(own) {
+        // Merged or frozen under another name meanwhile: then the next look says it.
+        let Ok(runs) = control.holds(&layers::layer_name(&layer)?)? else { continue };
+        let has = |page: u64| runs.iter().any(|run| (run.from.0..run.from.0 + run.size.0).contains(&(page * 4096)));
+        if doors(record).any(|edit| has(edit.page)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Reads from every running relative's memory what it has of each record, or of the one with `only`. `records` must be
@@ -248,11 +265,10 @@ pub async fn fix(control: &Control, records: &[Record], id: &str) -> anyhow::Res
 
     for machine in found.iter().flat_map(|one| &one.machines) {
         let (Some(region), Some(socket)) = (machines.get(&machine.id), sockets.get(&machine.id)) else { continue };
-        let in_chain = record.layers.last().is_some_and(|door| region.under.contains(door));
-        // While the door's layer is in the chain it is the worker that takes it out.
+        // A door that is in a shared layer is the worker's to take out.
         let new = match machine.state.as_str() {
             "own_copy" => true,
-            "going_out" if !in_chain => false,
+            "going_out" if hides(control, record, region)? => false,
             _ => continue,
         };
         let mut changes = Vec::new();
