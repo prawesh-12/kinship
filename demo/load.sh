@@ -3,7 +3,7 @@
 # Fails when a change takes longer than 30 s (a stalled disk holds up the worker), a result is wrong, a count goes back, or a machine started again.
 #
 # Usage:
-#   load.sh [minutes] [improvement ...]    (default: 1 minute, every improvement that is given out)
+#   load.sh [minutes] [improvement ...]    (default: 1 minute, every improvement that a running machine has)
 
 set -euo pipefail
 
@@ -14,7 +14,7 @@ MINUTES="${1:-1}"
 shift || true
 ids=("$@")
 if [ ${#ids[@]} -eq 0 ]; then
-    mapfile -t ids < <("$K" status --json | jq -r '.[] | select(.share > 0 and .counts.has_other == 0) | .id')
+    mapfile -t ids < <("$K" status --json | jq -r '.[] | select(.share > 0 and .counts.has_it > 0) | .id')
 fi
 [ ${#ids[@]} -gt 0 ] || fail "nothing is given out: kinship apply or rollout first"
 

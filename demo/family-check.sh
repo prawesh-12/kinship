@@ -61,7 +61,13 @@ sleep_now "$one"
 new "$two" "given to a running fork"
 wake "$one"
 new "$one" "given while the fork slept"
-[ "$(number "$one" total)" -gt "$before" ] || fail "$one began its count again"
+# Its next task may take some seconds. After a restart the count would be small.
+for _ in $(seq 30); do
+    after="$(number "$one" total)"
+    [ "$after" -gt "$before" ] && break
+    sleep 1
+done
+[ "$after" -gt "$before" ] || fail "$one counts $after now, and $before before it slept"
 
 fork="$(fork_of "$point" "$(jq -r .frozen "$FAMILY")" "check-old-$$")"
 made+=("$fork")

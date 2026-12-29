@@ -12,6 +12,7 @@ use virtax_host_module::Control;
 
 use crate::apply;
 use crate::capture::{self, Candidate, Verdict};
+use crate::edits;
 use crate::gate;
 use crate::host::{self, TRIES};
 use crate::library::Card;
@@ -146,11 +147,16 @@ impl Loop<'_> {
 
     /// Gate, a few calls, all calls, speed. Every file of the try is in `dir`.
     async fn attempt(&self, dir: &Path, calls: usize) -> anyhow::Result<Tried> {
-        let gate = gate::check(&dir.join("new.c"), dir, self.room, Some(&self.flags), self.own_check.as_deref())?;
+        let new = dir.join("new.bin");
+        let mut gate = gate::check(&dir.join("new.c"), dir, 4096, Some(&self.flags), self.own_check.as_deref())?;
+        // Code that was given out before lies there still, and needs no more room.
+        if gate.passed && gate.bytes > self.room && !edits::lies_there(&self.place, &fs::read(&new)?) {
+            gate.passed = false;
+            gate.reasons.push(format!("{} bytes, only {} are free", gate.bytes, self.room));
+        }
         if !gate.passed {
             return Ok(Tried::Refused(format!("was refused by the gate: {}.", gate.reasons.join("; "))));
         }
-        let new = dir.join("new.bin");
         let mut verdict = self.judge(&new, FIRST_CALLS.min(calls)).await?;
         if !verdict.is_refused() {
             verdict = self.judge(&new, calls).await?;
@@ -183,8 +189,7 @@ pub async fn propose(
 ) -> anyhow::Result<Option<PathBuf>> {
     let records = apply::load_all_records()?;
     let place = whereis::find(control, card, &records, None, None).await?;
-    let free = door::room(&place.code, place.end, 1).context("the library's last page has no free place left")?;
-    let room = (4096 - free % 4096).min(asked.room);
+    let room = door::room(&place.code, place.end, 1).map_or(0, |free| (4096 - free % 4096).min(asked.room));
 
     let scout = scout::get(Origin::FamilyOf(&place.machine)).await?;
     let flags = cpu_flags(&scout)?;

@@ -25,10 +25,17 @@ pub struct Edits {
     pub doors: Vec<PageEdit>,
 }
 
+/// Whether this very code lies in the library already, from an earlier improvement.
+pub fn lies_there(place: &Place, new_code: &[u8]) -> bool {
+    door::lies_at(&place.code, new_code, place.entry, place.calls.is_empty()).is_some()
+}
+
 /// The edits that put `new_code` into use at `place`.
 pub fn edits(place: &Place, new_code: &[u8], id: &str) -> anyhow::Result<Edits> {
     let length = new_code.len();
-    let free = door::room(&place.code, place.end, length).with_context(|| {
+    let at_the_entry = place.calls.is_empty();
+    let there = door::lies_at(&place.code, new_code, place.entry, at_the_entry);
+    let free = there.or_else(|| door::room(&place.code, place.end, length)).with_context(|| {
         let from = door::room(&place.code, place.end, 1).unwrap_or(place.code.len());
         let left = place.code.len() - from;
         format!("the new code has {length} bytes, and only {left} are free after the library's code")
@@ -39,7 +46,6 @@ pub fn edits(place: &Place, new_code: &[u8], id: &str) -> anyhow::Result<Edits> 
         "entry and free place share an offset page unexpectedly"
     );
 
-    let at_the_entry = place.calls.is_empty();
     let stones = if place.first && at_the_entry { door::stones(&place.code, &place.doorable) } else { Vec::new() };
     let laid = door::with(&place.code, &stones);
     let (code, doors) = match at_the_entry {

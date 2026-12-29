@@ -146,6 +146,21 @@ pub async fn apply(
         .filter(|r| r.parent == place.parent)
         .cloned()
         .collect();
+    // The same code was given before, and withdrawn: its layers are here still.
+    let before = parent_records.iter().find(|one| {
+        let new_bin = improvement_dir(&one.id).join("new.bin");
+        one.function == place.function && one.share == 0 && fs::read(new_bin).is_ok_and(|code| code == new_code)
+    });
+    if let Some(before) = before.filter(|one| hides(&records, one).is_none()) {
+        if let Some(raw) = verdict_raw {
+            fs::write(improvement_dir(&before.id).join("verdict.json"), raw)?;
+        }
+        let again = Record { share: share.min(100), author: author.to_string(), ..before.clone() };
+        record::keep(Path::new(RECORDS), &again)?;
+        let (has_it, running, seconds) = wait_settled(control, &again.id, Duration::from_secs(60))?;
+        let Record { id, share, parent, order, rests_on, .. } = again;
+        return Ok(ApplyResult { id, share, parent, order, rests_on, has_it, running, seconds });
+    }
     ensure!(
         parent_records.len() < 6,
         "parent {} already has 6 improvements (limit reached)",

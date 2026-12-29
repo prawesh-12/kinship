@@ -50,6 +50,15 @@ pub fn room(code: &[u8], end: usize, length: usize) -> Option<usize> {
     (length > 0 && at + length <= code.len() && at / PAGE == (at + length - 1) / PAGE).then_some(at)
 }
 
+/// Where this very code lies already, put there by an earlier improvement: giving it again takes no more room. `original`
+/// is where it goes on when it hands a call back: behind the first instruction, or at the `entry` when that has no door.
+pub fn lies_at(code: &[u8], new: &[u8], entry: usize, at_the_entry: bool) -> Option<usize> {
+    let original = if at_the_entry { entry + ENDBR64.len() } else { entry };
+    let there = |at: &usize| aimed(new, original, *at).is_some_and(|new| code[*at..].starts_with(&new));
+    let last_page = code.len().saturating_sub(1) / PAGE * PAGE;
+    (last_page..code.len()).step_by(ALIGNED).find(there).filter(|_| !new.is_empty())
+}
+
 /// The edits for the new code at `free` and the door at `entry`. `code` is the library's code as it is in memory,
 /// starting at a page's start. The `code` edits go into the first layer, the `door` edits into the second.
 pub fn redirect(code: &[u8], entry: usize, free: usize, new: &[u8]) -> Result<(Edit, Vec<Edit>), NoDoor> {
@@ -87,13 +96,15 @@ fn aimed(new: &[u8], original: usize, free: usize) -> Option<Vec<u8>> {
     Some(aimed)
 }
 
-/// The new code at `free`, if there is room, with its ways to the original leading to `original`.
+/// The new code at `free`, if there is room or it lies there already, with its ways to the original leading to `original`.
 fn placed(code: &[u8], free: usize, new: &[u8], original: usize) -> Result<Edit, NoDoor> {
     let place = code.get(free..free + new.len()).ok_or(NoDoor::NoRoom)?;
-    if new.is_empty() || place.iter().any(|&byte| byte != 0) || free / PAGE != (free + new.len() - 1) / PAGE {
+    let aimed = aimed(new, original, free).ok_or(NoDoor::NoRoom)?;
+    let is_free = place.iter().all(|&byte| byte == 0) || place == aimed;
+    if new.is_empty() || !is_free || free / PAGE != (free + new.len() - 1) / PAGE {
         return Err(NoDoor::NoRoom);
     }
-    Ok(edit(code, free, aimed(new, original, free).ok_or(NoDoor::NoRoom)?))
+    Ok(edit(code, free, aimed))
 }
 
 /// Like [`redirect`], with the door at `calls`: every plain call or jump to the function at `entry`.
@@ -319,6 +330,22 @@ mod tests {
         assert_eq!(room(&code, 0x1234, 100), Some(0x1260));
         assert_eq!(room(&code, 0x1234, 0xda0), Some(0x1260));
         assert_eq!(room(&code, 0x1234, 0xda1), None);
+    }
+
+    #[test]
+    fn code_that_lies_there_already_takes_no_more_room() {
+        let library = library();
+        // A jump to the original, so that the code is another one at every place.
+        let mut new = vec![0xe9];
+        new.extend((ORIGINAL as i32 - 5).to_le_bytes());
+        let (code, _) = redirect(&library, 0x60, 0x1240, &new).unwrap();
+        assert_eq!(lies_at(&library, &new, 0x60, true), None);
+        let given = with(&library, &[code]);
+        assert_eq!(lies_at(&given, &new, 0x60, true), Some(0x1240));
+        assert_eq!(lies_at(&given, &new, 0x60, false), None);
+        let (again, _) = redirect(&given, 0x60, 0x1240, &new).unwrap();
+        assert_eq!(again.old, again.new);
+        assert_eq!(redirect(&given, 0x60, 0x1240, &[0xc3; 5]), Err(NoDoor::NoRoom));
     }
 
     #[test]
