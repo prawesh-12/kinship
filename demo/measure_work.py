@@ -6,7 +6,8 @@ Usage:
   measure_work.py OUT agent|data|rl [rounds]    (default: 5 rounds)
 
 Each round is with, without, without, with. The two neighbours without say how much two readings of the same differ.
-Processor seconds count, not the wall clock's. For rl it is finished rollouts, of new machines each time.
+Processor seconds count, not the wall clock's. For rl it is finished rollouts, of new machines each time, and the middle
+of how long a task took in its machine, by the wall clock.
 """
 
 import concurrent.futures
@@ -20,7 +21,8 @@ import time
 
 DEMO = pathlib.Path(__file__).resolve().parent
 AT_ONCE = 3
-TIMES = {"agent": 3, "data": 2}
+# The clock of processor time ticks every 0.01 s: a turn has to take some seconds.
+TIMES = {"agent": 3, "data": 20}
 
 
 def run(*words):
@@ -62,7 +64,9 @@ def main():
             vmm = run("pgrep", "-f", held[machine]["socket"]).split()
             for pid in vmm:
                 run("sudo", "taskset", "-apc", str(number), pid)
-            run("vx", "machine", "exec", machine, "--", "sh", "-c", "touch /work/pause; while [ $(ls /scratch | wc -l) -gt 0 ] && pgrep -f 'pip|git|pytest' > /dev/null; do sleep 0.5; done; sleep 3")
+            # The task that is running now ends, and says so.
+            run("vx", "machine", "exec", machine, "--", "sh", "-c",
+                "touch /work/pause; for i in $(seq 60); do [ /progress -nt /work/pause ] && break; sleep 1; done")
 
     def give(share):
         for one in reversed(ids) if share == 0 else ids:
@@ -72,7 +76,8 @@ def main():
     def job():
         """What every kind of task took on each machine."""
         if work == "rl":
-            return {"rollouts": [json.loads(run(DEMO / "rollouts.py", 40, AT_ONCE))["a_minute"]]}
+            found = json.loads(run(DEMO / "rollouts.py", 60, AT_ONCE))
+            return {"seconds of the task": [found["task_s"]], "rollouts a minute": [found["a_minute"]]}
         def one(machine):
             return json.loads(run("vx", "machine", "exec", machine, "--", "python3", f"/work/{work}.py", "same", TIMES[work]))
         with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
@@ -96,13 +101,12 @@ def main():
             for machine in machines:
                 run("vx", "machine", "exec", machine, "--", "rm", "-f", "/work/pause")
 
-    more_is_better = work == "rl"
     found = {"improvements": [{"id": one["id"], "author": one["author"]} for one in ours], "rounds": rounds, "machines": len(machines) if work != "rl" else AT_ONCE, "kinds": {}}
     for kind in turns[0]["with"]:
         def pairs(first, second):
             """How many times as much work `second` does as `first`, for each round and machine."""
             both = [(a, b) for turn in turns for a, b in zip(turn[first][kind], turn[second][kind])]
-            return [b / a if more_is_better else a / b for a, b in both]
+            return [b / a if kind == "rollouts a minute" else a / b for a, b in both]
         gain = pairs("without", "with") + pairs("without again", "with again")
         noise = [abs(one - 1) for one in pairs("without", "without again")]
         before = [value for turn in turns for name in ("without", "without again") for value in turn[name][kind]]

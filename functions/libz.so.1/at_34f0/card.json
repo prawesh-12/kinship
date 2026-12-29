@@ -1,0 +1,10 @@
+{
+  "file": "/usr/lib/x86_64-linux-gnu/libz.so.1",
+  "name": "at_34f0",
+  "signature": "void kinship_new(z_stream *strm, unsigned start)",
+  "arguments": 2,
+  "returns": "nothing",
+  "repeatable": true,
+  "build_id": "a01740529db05d19952b4870bfbe06487a452ad6",
+  "about": "inflate_fast of zlib 1.3.1: decodes deflate's symbols as long as there are 6 bytes of input and 258 of room, and writes literals and copies. Where it stops, and next_in, avail_in, next_out, avail_out, hold and bits afterwards, must be exactly the original's. That is easy at the end of a block and when room runs out, since unused bytes are given back. When input runs out it depends on how many bits the original would hold: it fetches two bytes only when it has fewer than 15 bits, and single ones for extra bits. So keep, beside your own bit count, the count the original would have (a few additions without branches). Calling kinship_old is possible at the start of any symbol, not only at the beginning: store next_in, avail_in, next_out, avail_out, hold and bits as the original would have them at that moment, with nothing in hold above bits, and call kinship_old(strm, start) as the last thing. Leave to it the last bytes of the input, and every error, from before the symbol that has it, since it sets msg to a string of the library. What helps: fetch 8 bytes at once when 8 are left, which is enough for a whole length and distance; extra bits with bzhi; copies of up to 16 bytes with one load and store. A copy may be stored over more than its length only if the bytes behind it are written back as they were, for example with a blend, and never behind the room that avail_out says. Distances below 16 overlap. Distances beyond the output of this call lie in the window, a ring of wsize bytes that ends at wnext, and are common enough to matter: programs give inflate a new output buffer again and again."
+}
