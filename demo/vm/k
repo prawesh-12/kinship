@@ -1,15 +1,19 @@
 #!/bin/bash
-# Run the kinship CLI as root in the lab VM with virtax API env vars configured.
-
-# shellcheck source=/dev/null
-. ~/env
+# Run the kinship command as root in the lab VM, with virtax's address and key. Also works as a service of systemd,
+# which has no home folder of its own.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 KINSHIP_HOME="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 KINSHIP_BIN="${SCRIPT_DIR}/../../../target/release/kinship"
 
+HOME="$(cd "${KINSHIP_HOME}/../.." && pwd)"
+export HOME
+# shellcheck source=/dev/null
+. "$HOME/env"
+
 # The key goes through the environment: arguments can be read by every user of the server.
 exec sudo --preserve-env=VIRTAX_API,VIRTAX_API_KEY env \
     "PATH=$PATH" \
+    "HOME=$HOME" \
     "KINSHIP_HOME=$KINSHIP_HOME" \
     "$KINSHIP_BIN" "$@"

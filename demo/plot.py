@@ -93,7 +93,7 @@ def bars(delivery, restart, path):
             parts.append(f'<path d="M{left} {base:.1f}V{top + round_by:.1f}q0 {-round_by:.1f} {round_by:.1f} {-round_by:.1f}h{24 - 2 * round_by:.1f}'
                          f'q{round_by:.1f} 0 {round_by:.1f} {round_by:.1f}V{base:.1f}z" fill="{color}"/>')
             outside = left - 6 if left < middle - 1 else left + 30
-            parts.append(text(outside, top + 5, f"{values[place]:.1f}", 15, INK, "end" if left < middle - 1 else "start"))
+            parts.append(text(outside, top + 5, f"{values[place]:.2f}", 15, INK, "end" if left < middle - 1 else "start"))
     for place, (words, color, _) in enumerate(kinds):
         parts.append(f'<rect x="{WIDTH - 260}" y="{24 + 22 * place}" width="12" height="12" rx="3" fill="{color}"/>')
         parts.append(text(WIDTH - 240, 35 + 22 * place, words, 14))

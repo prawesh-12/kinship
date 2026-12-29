@@ -149,7 +149,7 @@ pub fn compare(
     });
 
     // Also inspect pages mapped only in old.
-    for (&page_va, _) in &old_map {
+    for &page_va in old_map.keys() {
         if !new_map.contains_key(&page_va) {
             visited_va.insert(page_va);
         }

@@ -80,17 +80,18 @@ Measured on 29 December 2026 in a VM with 6 processors, on a laptop (Intel i5-12
 
 | What | Number |
 |---|---|
-| `adler32`, as Python calls it | 3.1 to 10.0 GB/s |
-| `crc32` | 4.3 to 10.1 GB/s |
+| `adler32`, as Python calls it | 3.1 to 10.1 GB/s |
+| `crc32` | 4.2 to 10.1 GB/s |
 | Unzipping | 2.4 to 6.1 GB/s |
-| From the record to the last of 10 running machines | 0.10 s, at worst 0.15 s |
-| Back again | 0.18 s, at worst 0.19 s |
-| The other way: 10 new forks of a new point | 1.0 s, at worst 6.4 s, and the old ones' work is lost |
-| Longest pause a program saw, in 25 s | 14 ms with 180 changes, 0.8 ms without any |
-| What watching costs (`top` at 100 samples a second) | 2 to 4% while it runs |
+| From the record to the last of 10 running machines | 0.15 s, at worst 0.20 s |
+| Both functions back again | 0.41 s, at worst 0.46 s |
+| The other way: 10 new forks of a new point | 0.85 s, at worst 0.96 s, and the old ones' work is lost |
+| Longest pause a program saw in 25 s | 16 ms with 177 changes, 1.9 ms without any |
+| What `top` costs while it runs, at 100 samples a second | 3% at most, no more than two readings differ anyway |
+| Making a scout, stopping it once, and removing it | 0.37 s |
 | How long a scout stands still for one judged call | 44 ms |
 
-We gain nothing in memory worth telling: 16 KB for both functions, and not for each machine.
+In memory it costs next to nothing, but that would be little either way: 20 KB for both functions together, not for each machine.
 
 The lines in the picture sometimes step down by a third. We think that is the laptop, whose processors are not all equally fast.
 
@@ -100,11 +101,12 @@ The whole table is [demo/results/table.md](demo/results/table.md). `demo/measure
 
 ## How do we know it is right?
 
-- **Old against old: 0 of 6,740 calls differed.** Each judged call runs the original twice.
-- **Wrong versions are caught.** Three were made by hand. `wrong-late` and `wrong-tail` fell within 7 calls, every time. `wrong-final` is wrong in about 1 call of 100: @@FINAL@@
+- **Old against old: 0 of @@CONTROL@@ calls differed.** Each judged call runs the original twice.
+- **Wrong versions are caught.** Three were made by hand. Judged 10 times each on 300 calls, `wrong-late` and `wrong-tail` fell within 8 calls, every time. `wrong-final` is wrong in about 1 call of 100, and is the reason to go on judging: 9 of 10 judgements caught it, at about the 100th call, and **one did not**.
 - **One was given out on purpose.** We forced `wrong-final` past the judge to every machine. `watch` found it in its first round and took it back by itself. A rollout of another wrong one stopped at its first machine.
 - **Every way to come to an improvement was tried:** running, asleep, a new fork of the old point, a fork of an improved fork, after a restart of the worker, and the withdrawal in each case.
-- **Load test:** @@LOAD@@
+- **Load test:** ten minutes, 5 machines at work, the two improvements given and taken 2,979 times, 56 machines put to sleep and woken in between. No wrong result, no restart. An earlier run is how we found that our first door was not safe to take out.
+- **The host module's own test** puts a layer in and takes it out 162,281 times under threads that read and write. None lost a write, or saw anything but the old byte or the new.
 - **Outside of live calls,** a fuzzer ran Claude's two versions against zlib, with pages that cannot be read on both sides of the buffer: 2.3 and 4.5 million calls, all the same. It found nothing the judge had missed.
 
 **What this does not prove.** A judge that looks at real calls says nothing about a call that never came. It is evidence, not a proof. That is why judging goes on after 100%, on fresh points of running machines, and why taking a version back takes seconds.
@@ -161,6 +163,8 @@ $K top                                            # where the family spends its 
 $K cycle --rounds 2 --room 928 --with 'COMMAND'   # the whole loop, twice
 $K status                                         # what every machine has, read from its memory
 $K withdraw adler32_z-1                           # and back
+# Goes on judging what is given out, on fresh calls, and takes it back at the first that differs:
+sudo systemd-run --unit kinship-watch --collect --property=Restart=on-failure --property=SuccessExitStatus=130 $K watch --every 10m
 ```
 
 The checks: `demo/family-check.sh` (every way to come to an improvement), `demo/load.sh 10` (ten minutes of giving and taking), `demo/measure.py OUT` (all numbers).

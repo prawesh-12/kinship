@@ -301,6 +301,8 @@ pub async fn top(control: &Control, asked: &Asked<'_>) -> anyhow::Result<TopRepo
     let share = |count: usize| count as f64 / answers as f64;
     let mut lines: Vec<TopLine> = found.into_values().map(|(count, line)| TopLine { share: share(count), ..line }).collect();
     lines.sort_by(|a, b| b.share.total_cmp(&a.share));
+    // Its scout must not be counted as one of the family.
+    drop(files);
     for line in &mut lines {
         if let Some(id) = &line.improved_by {
             let found = status::inspect(control, &records, Some(id))?;

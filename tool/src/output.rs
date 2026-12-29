@@ -1,5 +1,7 @@
 //! Shared output helpers for `kinship` CLI commands (`--json` mode and standard exit codes).
 
+use std::io::Write as _;
+
 use serde::Serialize;
 
 /// Standard exit codes defined in architecture section 5.8.
@@ -25,12 +27,12 @@ pub fn exit_code(err: &anyhow::Error) -> i32 {
 
 /// Emit JSON to stdout when `json` is true, or print the human-readable `text` otherwise.
 pub fn show<T: Serialize>(json: bool, value: &T, text: impl FnOnce(&T) -> String) -> anyhow::Result<()> {
-    if json {
-        println!("{}", serde_json::to_string_pretty(value)?);
-    } else {
-        println!("{}", text(value));
+    let text = if json { serde_json::to_string_pretty(value)? } else { text(value) };
+    match writeln!(std::io::stdout(), "{text}") {
+        // Whoever reads it, such as head, had enough.
+        Err(why) if why.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        written => Ok(written?),
     }
-    Ok(())
 }
 
 /// The time as verdicts and logs have it: `2026-12-27T14:03:11Z`.

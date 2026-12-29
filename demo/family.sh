@@ -23,6 +23,13 @@ if [ -f "$OUTPUT_FILE" ]; then
     exit 1
 fi
 
+# virtax makes no disk, and says nothing, while the worker has less than this free.
+free_gb="$(df --output=avail -BG / | tail -1 | tr -dc 0-9)"
+if [ "$free_gb" -lt 22 ]; then
+    echo "Only ${free_gb} GB are free, and virtax waits below 20. Remove ~/virtax/target/virtax-try, or old files of cargo." >&2
+    exit 1
+fi
+
 # Reuse or create the "family" network.
 net_id="$(vx network list --json | jq -r '[.. | objects | select(.name? == "family") | .id][0] // empty')"
 if [ -z "$net_id" ]; then

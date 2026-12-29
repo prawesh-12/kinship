@@ -97,7 +97,8 @@ pub async fn cycle(
     if improved > 0 && !watched.is_ok_and(|status| status.success()) {
         eprintln!(
             "nothing goes on judging what was given out. Start it with:\n  sudo systemd-run --unit kinship-watch \
-             --property=Restart=on-failure $HOME/virtax/kinship/demo/vm/k watch --every 10m"
+             --collect --property=Restart=on-failure --property=SuccessExitStatus=130 \
+             $HOME/virtax/kinship/demo/vm/k watch --every 10m"
         );
     }
     Ok(improved)

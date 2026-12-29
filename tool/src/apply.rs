@@ -298,6 +298,11 @@ pub async fn withdraw(control: &Control, id: &str) -> anyhow::Result<Vec<String>
         record.share = 0;
         record::keep(Path::new(RECORDS), record)?;
     }
+    // The worker takes a door out in a moment. Where a machine has its own copy of the page only `fix` can.
+    for id in &all {
+        wait_settled(control, id, Duration::from_secs(1))?;
+        status::fix(control, &records, id).await?;
+    }
     for id in &all {
         wait_settled(control, id, Duration::from_secs(30))?;
     }

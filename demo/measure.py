@@ -183,7 +183,7 @@ def speed():
 
 def memory():
     records = [json.loads(run("sudo", "cat", path)) for path in run("sudo", "find", "/var/lib/virtax/worker/kinship", "-name", "*.json").split()]
-    pages = sum(len({(edit["layer"], edit["page"]) for edit in one["edits"]}) for one in records if one["share"] > 0)
+    pages = sum(len({(edit["layer"], edit["page"]) for edit in one["edits"] + one.get("stones", [])}) for one in records if one["share"] > 0)
     return {"shared_kib": pages * 4, "written_into_each_kib": pages * 4 * len(FORKS), "machines": len(FORKS)}
 
 
@@ -201,7 +201,7 @@ def judge():
                 kinship("gate", card, source, "-o", pathlib.Path(made) / source.stem)
             bins = [pathlib.Path(made) / source.stem / "new.bin" for source in wrong]
             first = {source.stem: [] for source in wrong}
-            for turn in range(3):
+            for turn in range(10):
                 verdicts = kinship("judge", card, *bins, "--from", FORKS[turn % 5], "--calls", 300, ok=(0, 1))
                 for source, verdict in zip(wrong, verdicts):
                     issues = verdict["different"] + verdict["not_finished"]

@@ -5,45 +5,45 @@ All of it ran in a VM inside a laptop. Machines inside a VM are slower than on a
 
 | Part | What | Middle or value | Worst | Runs |
 |---|---|---|---|---|
-| delivery | 5 given s | 0.101 | 0.101 | 5 |
-| delivery | 5 taken s | 0.166 | 0.256 | 5 |
-| delivery | 10 given s | 0.101 | 0.151 | 5 |
-| delivery | 10 taken s | 0.176 | 0.194 | 5 |
-| restart | 5 made s | 0.455 | 2.69 | 5 |
-| restart | 10 made s | 1.035 | 6.413 | 5 |
-| insert | insert ms | 27.954 | 288.359 | 31 |
-| pause | without middle ms | 0.028 | | |
-| pause | without longest ms | 0.28 | 0.76 | 5 |
+| delivery | 5 given s | 0.051 | 0.101 | 5 |
+| delivery | 5 taken s | 0.14 | 0.241 | 5 |
+| delivery | 10 given s | 0.151 | 0.202 | 5 |
+| delivery | 10 taken s | 0.406 | 0.457 | 5 |
+| restart | 5 made s | 0.464 | 0.505 | 5 |
+| restart | 10 made s | 0.852 | 0.964 | 5 |
+| insert | insert ms | 24.912 | 1680.664 | 46 |
+| pause | without middle ms | 0.029 | | |
+| pause | without longest ms | 1.81 | 1.94 | 5 |
 | pause | without changes | 0 | | |
-| pause | with middle ms | 0.031 | | |
-| pause | with longest ms | 10.25 | 13.8 | 5 |
-| pause | with changes | 180 | | |
-| speed | before adler | 3136 | | |
-| speed | before crc | 4259 | | |
-| speed | before unpack | 2407 | | |
-| speed | after adler | 9996 | | |
-| speed | after crc | 10118 | | |
-| speed | after unpack | 6134 | | |
-| memory | shared kib | 16 | | |
-| memory | written into each kib | 160 | | |
+| pause | with middle ms | 0.029 | | |
+| pause | with longest ms | 11.5 | 15.64 | 5 |
+| pause | with changes | 177 | | |
+| speed | before adler | 3105 | | |
+| speed | before crc | 4170 | | |
+| speed | before unpack | 2364 | | |
+| speed | after adler | 10101 | | |
+| speed | after crc | 10098 | | |
+| speed | after unpack | 6110 | | |
+| memory | shared kib | 0 | | |
+| memory | written into each kib | 0 | | |
 | memory | machines | 10 | | |
-| judge | adler32 z wrong-final first wrong call | 20.5 | 34 | 2 |
+| judge | adler32 z wrong-final first wrong call | 102 | 201 | 9 |
 | judge | adler32 z wrong-final missed | 1 | | |
-| judge | adler32 z wrong-late first wrong call | 5 | 7 | 3 |
+| judge | adler32 z wrong-late first wrong call | 2.0 | 8 | 10 |
 | judge | adler32 z wrong-late missed | 0 | | |
-| judge | crc32 z wrong-tail first wrong call | 2 | 2 | 3 |
+| judge | crc32 z wrong-tail first wrong call | 1.0 | 2 | 10 |
 | judge | crc32 z wrong-tail missed | 0 | | |
-| control | verdicts | 24 | | |
-| control | calls | 6740 | | |
+| control | verdicts | 26 | | |
+| control | calls | 7340 | | |
 | control | old against old different | 0 | | |
-| stop | middle ms | 43.604 | 50.801 | 23 |
-| stop | longest ms | 238.651 | 395.262 | 23 |
-| observer | without adler | 10218 | | |
-| observer | without crc | 10090 | | |
-| observer | without unpack | 6181 | | |
-| observer | with adler | 9828 | | |
-| observer | with crc | 9746 | | |
-| observer | with unpack | 6082 | | |
+| stop | middle ms | 44.163 | 50.801 | 25 |
+| stop | longest ms | 238.651 | 395.262 | 25 |
+| observer | without adler | 10052 | | |
+| observer | without crc | 10384 | | |
+| observer | without unpack | 6144 | | |
+| observer | with adler | 10132 | | |
+| observer | with crc | 10034 | | |
+| observer | with unpack | 6056 | | |
 | tries | adler32 z by claude-opus-5-6 accepted | 3 | | |
 | tries | adler32 z by claude-opus-5-6 refused | 9 | | |
 | tries | adler32 z by fake accepted | 1 | | |
@@ -55,6 +55,6 @@ All of it ran in a VM inside a laptop. Machines inside a VM are slower than on a
 | watch | rounds | 4 | | |
 | watch | calls | 900 | | |
 | watch | withdrawn | 1 | | |
-| scout | of the point s | 10.536 | 10.572 | 5 |
-| scout | of a running relative s | 10.693 | 10.727 | 5 |
-| scout | relative stood still ms | 20.04 | | |
+| scout | of the point s | 0.37 | 0.399 | 5 |
+| scout | of a running relative s | 0.51 | 0.816 | 5 |
+| scout | relative stood still ms | 26.2 | | |

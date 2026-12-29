@@ -179,6 +179,7 @@ impl OnDemand {
         }
         // SAFETY: `offset..offset+PAGE_SIZE` lies within the registered mapping.
         let dst = unsafe { self.addr.add(offset) };
+        // SAFETY: `data` is one page, and `dst` is one page of the mapping that is registered with `uffd`.
         match unsafe { self.uffd.copy(data.as_ptr().cast(), dst.cast(), PAGE_SIZE, true) } {
             Ok(_) => {
                 self.handed_over.insert(number);
