@@ -5,19 +5,20 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
-use kinship_plan::plan;
 use kinship_plan::record::{self, Record};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use virtax_host_module::Control;
 
+use crate::capture::{SAVED, is_door};
 use crate::edits;
-use crate::host::{IMPROVEMENTS, RECORDS};
+use crate::host::{self, IMPROVEMENTS, RECORDS};
 use crate::layers;
 use crate::library::Card;
 use crate::lock::Lock;
+use crate::output;
 use crate::status;
-use crate::whereis;
+use crate::whereis::{self, Place};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ApplyResult {
@@ -45,18 +46,19 @@ pub fn improvement_dir(id: &str) -> PathBuf {
     PathBuf::from(IMPROVEMENTS).join(id)
 }
 
-/// Append one JSON line to `/var/lib/kinship/improvements/<id>/log.txt`.
-pub fn append_log(id: &str, entry: &serde_json::Value) -> anyhow::Result<()> {
+/// Appends one JSON line to `/var/lib/kinship/improvements/<id>/log.txt`: when, who, which, `what`, and `more`.
+/// Gives the line back.
+pub fn log(id: &str, by: &str, what: &str, more: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+    use std::io::Write;
+    let mut line = serde_json::json!({ "when": output::now(), "by": by, "id": id, "what": what });
+    if let (Some(line), serde_json::Value::Object(more)) = (line.as_object_mut(), more) {
+        line.extend(more);
+    }
     let dir = improvement_dir(id);
     fs::create_dir_all(&dir)?;
-    let path = dir.join("log.txt");
-    use std::io::Write;
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    writeln!(file, "{}", serde_json::to_string(entry)?)?;
-    Ok(())
+    let mut file = fs::OpenOptions::new().create(true).append(true).open(dir.join("log.txt"))?;
+    writeln!(file, "{line}")?;
+    Ok(line)
 }
 
 /// Load all records from `/var/lib/virtax/worker/kinship`.
@@ -70,24 +72,31 @@ pub fn load_all_records() -> anyhow::Result<Vec<Record>> {
     Ok(records)
 }
 
-/// Wait up to `timeout` for all running relatives to match the desired share.
-pub fn wait_settled(
-    control: &Control,
-    record: &Record,
-    timeout: Duration,
-) -> anyhow::Result<(usize, usize, f64)> {
+/// Waits up to `timeout` until every running relative is as the records want it. How many have `id`, of how many
+/// that run, and the seconds it took.
+pub fn wait_settled(control: &Control, id: &str, timeout: Duration) -> anyhow::Result<(usize, usize, f64)> {
     let start = Instant::now();
-    let deadline = start + timeout;
     loop {
-        let statuses = status::inspect(control, std::slice::from_ref(record), Some(&record.id))?;
-        if let Some(st) = statuses.first() {
-            let pending = st.counts.waiting + st.counts.going_out;
-            if pending == 0 || Instant::now() >= deadline {
-                return Ok((st.counts.has_it, st.running, start.elapsed().as_secs_f64()));
-            }
+        let records = load_all_records()?;
+        let found = status::inspect(control, &records, Some(id))?;
+        let found = found.first().with_context(|| format!("unknown improvement id: {id}"))?;
+        let settled = found.counts.waiting + found.counts.going_out == 0;
+        if settled || start.elapsed() >= timeout {
+            return Ok((found.counts.has_it, found.running, start.elapsed().as_secs_f64()));
         }
         std::thread::sleep(Duration::from_millis(250));
     }
+}
+
+/// Reads a verdict that is to vouch for the code with this SHA-256, and refuses one that does not.
+fn vouched(verdict: &Path, sha256: &str) -> anyhow::Result<String> {
+    let raw = fs::read_to_string(verdict).with_context(|| format!("reading verdict {}", verdict.display()))?;
+    let found: serde_json::Value =
+        serde_json::from_str(&raw).with_context(|| format!("parsing {}", verdict.display()))?;
+    ensure!(found["accepted"] == true, "the verdict {} did not accept the code", verdict.display());
+    ensure!(found["sha256"] == sha256, "the verdict {} is about other code", verdict.display());
+    ensure!(found["scout"] != SAVED, "the verdict {} is about saved calls: judge live ones", verdict.display());
+    Ok(raw)
 }
 
 /// Apply a compiled `new.bin` for `card` to the family:
@@ -109,28 +118,9 @@ pub async fn apply(
     let _lock = Lock::acquire(Duration::from_secs(60))?;
     let new_code = fs::read(code_bin)
         .with_context(|| format!("reading code binary {}", code_bin.display()))?;
-    let bin_sha = sha256_hex(&new_code);
 
     let verdict_raw = if let Some(vp) = verdict_path {
-        let raw = fs::read_to_string(vp)
-            .with_context(|| format!("reading verdict {}", vp.display()))?;
-        let val: serde_json::Value =
-            serde_json::from_str(&raw).with_context(|| format!("parsing {}", vp.display()))?;
-        ensure!(
-            val.get("accepted").and_then(|v| v.as_bool()) == Some(true),
-            "verdict {} does not say accepted: true",
-            vp.display()
-        );
-        let vsha = val
-            .get("sha256")
-            .and_then(|v| v.as_str())
-            .with_context(|| format!("verdict {} is missing sha256 field", vp.display()))?;
-        ensure!(
-            vsha == bin_sha,
-            "verdict sha256 ({vsha}) does not match {} ({bin_sha})",
-            code_bin.display()
-        );
-        Some(raw)
+        Some(vouched(vp, &sha256_hex(&new_code))?)
     } else if unjudged {
         None
     } else {
@@ -138,13 +128,6 @@ pub async fn apply(
     };
 
     let records = load_all_records()?;
-    let machines = crate::host::machines()?;
-    let machine = machines
-        .keys()
-        .next()
-        .context("no running machines in held.json: wake one machine of the family first")?
-        .clone();
-
     let next_num = records
         .iter()
         .filter(|r| r.function.name == card.name)
@@ -154,15 +137,8 @@ pub async fn apply(
         + 1;
     let id = edits::short_id(&card.name, next_num);
 
-    let replaces = replaces_opt.map(String::from).or_else(|| {
-        records
-            .iter()
-            .filter(|r| r.function.name == card.name && r.share > 0)
-            .max_by_key(|r| r.order)
-            .map(|r| r.id.clone())
-    });
-
-    let place = whereis::find(control, card, &machine, &records, replaces.as_deref()).await?;
+    let replaces = replaces_opt.or_else(|| whereis::newest_open(&records, &card.name)).map(String::from);
+    let place: Place = whereis::find(control, card, &records, replaces.as_deref(), None).await?;
 
     let parent_records: Vec<Record> = records
         .iter()
@@ -221,11 +197,8 @@ pub async fn apply(
         return Err(err);
     }
 
-    // 3. Publish requested share.
-    rec.share = share.min(100);
-    record::keep(records_dir, &rec)?;
-
-    // 4. Archive artifacts for `watch` and `cycle`.
+    // 3. Archive artifacts for `watch` and `cycle`: nothing is given out that cannot be judged again.
+    host::make_state_dir()?;
     let dir = improvement_dir(&id);
     fs::create_dir_all(&dir)?;
     fs::write(dir.join("new.bin"), &new_code)?;
@@ -235,7 +208,11 @@ pub async fn apply(
         fs::write(dir.join("verdict.json"), raw)?;
     }
 
-    let (has_it, running, seconds) = wait_settled(control, &rec, Duration::from_secs(60))?;
+    // 4. Publish requested share.
+    rec.share = share.min(100);
+    record::keep(records_dir, &rec)?;
+
+    let (has_it, running, seconds) = wait_settled(control, &id, Duration::from_secs(60))?;
 
     Ok(ApplyResult {
         id,
@@ -249,67 +226,81 @@ pub async fn apply(
     })
 }
 
-/// Update an existing record's share (0–100) and wait for relatives to converge.
-pub fn set_share(control: &Control, id: &str, share: u8) -> anyhow::Result<(usize, usize, f64)> {
-    let _lock = Lock::acquire(Duration::from_secs(60))?;
-    let mut records = load_all_records()?;
-    let Some(rec) = records.iter_mut().find(|r| r.id == id) else {
-        bail!("unknown improvement id: {id}");
-    };
-    rec.share = share.min(100);
-    record::keep(Path::new(RECORDS), rec)?;
-    wait_settled(control, rec, Duration::from_secs(60))
+/// The improvement of another function that is over `record` in the same page and was made without its door: opening
+/// the door again would change nothing, since the higher layer hides it.
+fn hides<'a>(records: &'a [Record], record: &Record) -> Option<&'a Record> {
+    let doors: Vec<u64> = record.edits.iter().filter(|edit| is_door(edit)).map(|edit| edit.page).collect();
+    records.iter().find(|one| {
+        one.parent == record.parent
+            && one.order > record.order
+            && one.share > 0
+            && one.function.name != record.function.name
+            && !one.rests_on.contains(&record.id)
+            && one.edits.iter().any(|edit| doors.contains(&edit.page))
+    })
 }
 
-/// Withdraw an improvement and every improvement that rests on it.
+/// Update an existing record's share (0–100) and wait for relatives to converge.
+pub async fn set_share(control: &Control, id: &str, share: u8) -> anyhow::Result<(usize, usize, f64)> {
+    if share == 0 {
+        let start = Instant::now();
+        withdraw(control, id).await?;
+        return Ok((0, wait_settled(control, id, Duration::ZERO)?.1, start.elapsed().as_secs_f64()));
+    }
+    let _lock = Lock::acquire(Duration::from_secs(60))?;
+    let mut records = load_all_records()?;
+    let at = records.iter().position(|r| r.id == id).with_context(|| format!("unknown improvement id: {id}"))?;
+    if let Some(higher) = hides(&records, &records[at]) {
+        bail!("{} was made while {id} was withdrawn, and hides it: apply the code of {id} again", higher.id);
+    }
+    records[at].share = share.min(100);
+    record::keep(Path::new(RECORDS), &records[at])?;
+    wait_settled(control, id, Duration::from_secs(60))
+}
+
+/// `id` and every improvement that rests on it, the highest last.
+pub fn resting_on(records: &[Record], id: &str) -> Vec<String> {
+    let mut found = vec![id.to_string()];
+    let mut next = 0;
+    while let Some(lower) = found.get(next).cloned() {
+        next += 1;
+        for one in records {
+            if one.rests_on.contains(&lower) && !found.contains(&one.id) {
+                found.push(one.id.clone());
+            }
+        }
+    }
+    found
+}
+
+/// Withdraws an improvement and every one that rests on it, and waits until no running machine has a door of them.
+/// Gives those that were open. An error means that a machine still has a door.
 pub async fn withdraw(control: &Control, id: &str) -> anyhow::Result<Vec<String>> {
     let _lock = Lock::acquire(Duration::from_secs(60))?;
     let mut records = load_all_records()?;
     if !records.iter().any(|r| r.id == id) {
         bail!("unknown improvement id: {id}");
     }
-
-    let mut to_withdraw = vec![id.to_string()];
-    let mut idx = 0;
-    while idx < to_withdraw.len() {
-        let cur = to_withdraw[idx].clone();
-        idx += 1;
-        for r in &records {
-            if r.rests_on.iter().any(|d| d == &cur) && !to_withdraw.contains(&r.id) {
-                to_withdraw.push(r.id.clone());
-            }
+    let all = resting_on(&records, id);
+    let mut withdrawn = Vec::new();
+    // All records first: from here on the worker takes the doors out, whatever happens to this command.
+    for record in records.iter_mut().filter(|one| all.contains(&one.id)) {
+        if record.share > 0 {
+            withdrawn.push(record.id.clone());
         }
+        record.share = 0;
+        record::keep(Path::new(RECORDS), record)?;
     }
-
-    let records_dir = Path::new(RECORDS);
-    for wid in &to_withdraw {
-        if let Some(rec) = records.iter_mut().find(|r| &r.id == wid) {
-            rec.share = 0;
-            record::keep(records_dir, rec)?;
-            // Give the worker a moment to drop the door layer before mending any private copies.
-            let _ = wait_settled(control, rec, Duration::from_secs(10));
-            let _ = status::fix(control, rec, true).await;
-            let _ = wait_settled(control, rec, Duration::from_secs(60));
-        }
+    for id in &all {
+        wait_settled(control, id, Duration::from_secs(30))?;
     }
-
-    Ok(to_withdraw)
-}
-
-/// Return the smallest share >= `min_share` that selects at least one running machine.
-pub fn smallest_nonzero_share(id: &str, min_share: u8, machine_ids: &[String]) -> u8 {
-    for s in min_share..=100 {
-        let imp = plan::Improvement {
-            id: id.to_string(),
-            parent: String::new(),
-            layers: Vec::new(),
-            share: s,
-            order: 0,
-            rests_on: Vec::new(),
-        };
-        if machine_ids.iter().any(|m| plan::chosen(&imp, m)) {
-            return s;
-        }
+    let mut left = Vec::new();
+    for id in &all {
+        status::fix(control, &records, id).await?;
+        let found = status::inspect(control, &records, Some(id))?;
+        let open = found.iter().flat_map(|one| &one.machines).filter(|one| one.state == "going_out");
+        left.extend(open.map(|machine| format!("{} on {}", id, machine.id)));
     }
-    100
+    ensure!(left.is_empty(), "the share is 0, but a door is still open: {}. Does virtax-worker run?", left.join(", "));
+    Ok(withdrawn)
 }

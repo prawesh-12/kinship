@@ -4,17 +4,15 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
 
 use anyhow::{Context, bail};
 use iced_x86::{CpuidFeature, Decoder, DecoderOptions, FlowControl, Mnemonic, OpKind, Register};
-use object::{Object, ObjectRelocation, ObjectSection, ObjectSymbol, RelocationFlags, SymbolKind};
+use object::{Object, ObjectSection, ObjectSymbol, RelocationFlags, SectionKind, SymbolKind};
 use serde::{Deserialize, Serialize};
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_ALIGN: u64 = 16;
-const TOOL_TIMEOUT: Duration = Duration::from_secs(20);
 const ALLOWED_HEADERS: &[&str] = &["stdint.h", "stddef.h", "immintrin.h"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,103 +39,121 @@ fn find_flat_ld() -> anyhow::Result<PathBuf> {
     bail!("could not locate flat.ld (set KINSHIP_HOME)")
 }
 
-fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> anyhow::Result<(bool, String)> {
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().context("spawning command")?;
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            let output = child.wait_with_output()?;
-            let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
-            combined.push_str(&String::from_utf8_lossy(&output.stderr));
-            return Ok((status.success(), combined));
-        }
-        if start.elapsed() >= timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("command timed out after {}s", timeout.as_secs());
-        }
-        std::thread::sleep(Duration::from_millis(20));
+/// Runs a compiler tool for at most 20 seconds. Gives whether it was content, and what it said.
+fn run(tool: &mut Command) -> anyhow::Result<(bool, String)> {
+    let mut timed = Command::new("timeout");
+    timed.arg("20").arg(tool.get_program()).args(tool.get_args());
+    let done = timed.output().with_context(|| format!("{:?} does not start", tool.get_program()))?;
+    if done.status.code() == Some(124) {
+        bail!("{:?} did not end within 20 s", tool.get_program());
     }
+    let said = [done.stdout, done.stderr].concat();
+    Ok((done.status.success(), String::from_utf8_lossy(&said).into_owned()))
 }
 
+/// What may be in a line that begins with `#`. Not `embed`, which would read a file of this server into the code.
+const ALLOWED_DIRECTIVES: &[&str] = &[
+    "define", "undef", "include", "if", "ifdef", "ifndef", "elif", "elifdef", "elifndef", "else", "endif", "pragma",
+    "error", "warning", "line",
+];
+
+/// Looks at the text before any tool does: a message of the compiler about a file of this server would go into the
+/// next task text.
 fn check_source(source: &str, reasons: &mut Vec<String>) {
     if source.len() > MAX_SOURCE_BYTES {
-        reasons.push(format!(
-            "source is {} bytes, maximum is {MAX_SOURCE_BYTES}",
-            source.len()
-        ));
+        reasons.push(format!("source is {} bytes, maximum is {MAX_SOURCE_BYTES}", source.len()));
     }
-
-    for line in source.lines() {
-        let trimmed = line.trim_start();
-        if let Some(rest) = trimmed.strip_prefix("#include") {
-            let rest = rest.trim();
-            let header = rest
-                .strip_prefix('<')
-                .and_then(|s| s.split('>').next())
-                .or_else(|| rest.strip_prefix('"').and_then(|s| s.split('"').next()))
-                .unwrap_or(rest);
-            if !ALLOWED_HEADERS.contains(&header) {
-                reasons.push(format!(
-                    "only these headers are allowed (stdint.h, stddef.h, immintrin.h): found {header}"
-                ));
+    // A line that ends with a backslash goes on in the next one.
+    for line in source.replace("\\\n", "").lines() {
+        let line = line.trim_start();
+        let Some(directive) = line.strip_prefix('#').or_else(|| line.strip_prefix("%:")).or_else(|| line.strip_prefix("??=")) else {
+            continue;
+        };
+        let directive = directive.trim_start();
+        let end = directive.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(directive.len());
+        let (word, rest) = directive.split_at(end);
+        if !word.is_empty() && !ALLOWED_DIRECTIVES.contains(&word) {
+            reasons.push(format!("#{word} is not allowed"));
+        }
+        if word == "include" {
+            let header = rest.trim();
+            let named = ALLOWED_HEADERS.iter().any(|allowed| {
+                header.strip_prefix(&format!("<{allowed}>")).or_else(|| header.strip_prefix(&format!("\"{allowed}\""))).is_some()
+            });
+            if !named {
+                reasons.push(format!("only these headers are allowed: {}", ALLOWED_HEADERS.join(", ")));
             }
         }
-        if trimmed.contains(".section") && trimmed.contains("asm") {
-            reasons.push("inline assembly with .section is not allowed".into());
+    }
+    for word in [".section", ".pushsection", ".incbin", ".include", "__has_include", "__has_embed"] {
+        if source.contains(word) {
+            reasons.push(format!("{word} is not allowed"));
         }
     }
 }
 
-fn cpuid_feature_flag(feat: CpuidFeature) -> Option<&'static str> {
-    match feat {
-        CpuidFeature::INTEL8086
-        | CpuidFeature::INTEL186
-        | CpuidFeature::INTEL286
-        | CpuidFeature::INTEL386
-        | CpuidFeature::INTEL486
-        | CpuidFeature::INTEL486_FPU
-        | CpuidFeature::PENTIUM
-        | CpuidFeature::PENTIUMPRO
-        | CpuidFeature::CMOV
-        | CpuidFeature::FPU
-        | CpuidFeature::FXSR
-        | CpuidFeature::MMX
-        | CpuidFeature::SSE
-        | CpuidFeature::SSE2
-        | CpuidFeature::X64 => None,
-        CpuidFeature::SSE3 => Some("pni"),
-        CpuidFeature::SSSE3 => Some("ssse3"),
-        CpuidFeature::SSE4_1 => Some("sse4_1"),
-        CpuidFeature::SSE4_2 => Some("sse4_2"),
-        CpuidFeature::POPCNT => Some("popcnt"),
-        CpuidFeature::PCLMULQDQ => Some("pclmulqdq"),
-        CpuidFeature::AES => Some("aes"),
-        CpuidFeature::AVX => Some("avx"),
-        CpuidFeature::AVX2 => Some("avx2"),
-        CpuidFeature::FMA => Some("fma"),
-        CpuidFeature::BMI1 => Some("bmi1"),
-        CpuidFeature::BMI2 => Some("bmi2"),
-        CpuidFeature::LZCNT => Some("abm"),
-        CpuidFeature::ADX => Some("adx"),
-        CpuidFeature::AVX512F => Some("avx512f"),
-        CpuidFeature::AVX512BW => Some("avx512bw"),
-        CpuidFeature::AVX512CD => Some("avx512cd"),
-        CpuidFeature::AVX512DQ => Some("avx512dq"),
-        CpuidFeature::AVX512VL => Some("avx512vl"),
-        CpuidFeature::AVX512_VBMI => Some("avx512_vbmi"),
-        CpuidFeature::AVX512_VBMI2 => Some("avx512_vbmi2"),
-        CpuidFeature::AVX512_VNNI => Some("avx512_vnni"),
-        CpuidFeature::AVX512_VPOPCNTDQ => Some("avx512_vpopcntdq"),
-        CpuidFeature::AVX512_BITALG => Some("avx512_bitalg"),
-        CpuidFeature::VPCLMULQDQ => Some("vpclmulqdq"),
-        CpuidFeature::VAES => Some("vaes"),
-        CpuidFeature::SHA => Some("sha_ni"),
-        CpuidFeature::GFNI => Some("gfni"),
-        CpuidFeature::F16C => Some("f16c"),
-        _ => None,
-    }
+/// The names that Linux gives in /proc/cpuinfo to what the gate lets new code use.
+const FEATURES: &[(CpuidFeature, &str)] = &[
+    (CpuidFeature::SSE3, "pni"),
+    (CpuidFeature::SSSE3, "ssse3"),
+    (CpuidFeature::SSE4_1, "sse4_1"),
+    (CpuidFeature::SSE4_2, "sse4_2"),
+    (CpuidFeature::POPCNT, "popcnt"),
+    (CpuidFeature::MOVBE, "movbe"),
+    (CpuidFeature::PCLMULQDQ, "pclmulqdq"),
+    (CpuidFeature::AES, "aes"),
+    (CpuidFeature::AVX, "avx"),
+    (CpuidFeature::AVX2, "avx2"),
+    (CpuidFeature::FMA, "fma"),
+    (CpuidFeature::F16C, "f16c"),
+    (CpuidFeature::BMI1, "bmi1"),
+    (CpuidFeature::BMI2, "bmi2"),
+    (CpuidFeature::LZCNT, "abm"),
+    (CpuidFeature::ADX, "adx"),
+    (CpuidFeature::SHA, "sha_ni"),
+    (CpuidFeature::GFNI, "gfni"),
+    (CpuidFeature::VAES, "vaes"),
+    (CpuidFeature::VPCLMULQDQ, "vpclmulqdq"),
+    (CpuidFeature::AVX_VNNI, "avx_vnni"),
+    (CpuidFeature::AVX_IFMA, "avx_ifma"),
+    (CpuidFeature::AVX512F, "avx512f"),
+    (CpuidFeature::AVX512BW, "avx512bw"),
+    (CpuidFeature::AVX512CD, "avx512cd"),
+    (CpuidFeature::AVX512DQ, "avx512dq"),
+    (CpuidFeature::AVX512VL, "avx512vl"),
+    (CpuidFeature::AVX512_IFMA, "avx512ifma"),
+    (CpuidFeature::AVX512_VBMI, "avx512vbmi"),
+    (CpuidFeature::AVX512_VBMI2, "avx512_vbmi2"),
+    (CpuidFeature::AVX512_VNNI, "avx512_vnni"),
+    (CpuidFeature::AVX512_VPOPCNTDQ, "avx512_vpopcntdq"),
+    (CpuidFeature::AVX512_BITALG, "avx512_bitalg"),
+];
+
+/// What every x86-64 processor has.
+const ALWAYS_THERE: &[CpuidFeature] = &[
+    CpuidFeature::INTEL8086,
+    CpuidFeature::INTEL186,
+    CpuidFeature::INTEL286,
+    CpuidFeature::INTEL386,
+    CpuidFeature::INTEL486,
+    CpuidFeature::X64,
+    CpuidFeature::CMOV,
+    CpuidFeature::CX8,
+    CpuidFeature::FPU,
+    CpuidFeature::FPU287,
+    CpuidFeature::FPU387,
+    CpuidFeature::FXSR,
+    CpuidFeature::MMX,
+    CpuidFeature::MULTIBYTENOP,
+    CpuidFeature::PAUSE,
+    CpuidFeature::SSE,
+    CpuidFeature::SSE2,
+    // endbr64: does nothing where it means nothing.
+    CpuidFeature::CET_IBT,
+];
+
+pub fn known_features() -> impl Iterator<Item = &'static str> {
+    FEATURES.iter().map(|(_, flag)| *flag)
 }
 
 fn is_forbidden_mnemonic(m: Mnemonic) -> bool {
@@ -256,13 +272,16 @@ fn check_code_instructions(
         }
 
         for &feat in instr.cpuid_features() {
-            if let Some(flag) = cpuid_feature_flag(feat) {
-                needs.insert(flag.to_string());
-                if let Some(allowed) = cpu_flags
-                    && !allowed.contains(flag)
-                {
-                    reasons.push(format!("it needs {flag}, the family does not have it"));
-                }
+            if ALWAYS_THERE.contains(&feat) {
+                continue;
+            }
+            let Some((_, flag)) = FEATURES.iter().find(|(known, _)| *known == feat) else {
+                reasons.push(format!("it needs {feat:?}, which the gate does not know"));
+                continue;
+            };
+            needs.insert(flag.to_string());
+            if cpu_flags.is_some_and(|there| !there.contains(*flag)) {
+                reasons.push(format!("it needs {flag}, the family does not have it"));
             }
         }
     }
@@ -289,13 +308,16 @@ pub fn check(
 
     let mut reasons = Vec::new();
     check_source(&source, &mut reasons);
+    if !reasons.is_empty() {
+        return finish(out_dir, reasons, 0, 0, BTreeSet::new(), room);
+    }
 
     let obj_path = out_dir.join("new.o");
     let elf_path = out_dir.join("new.o.elf");
     let bin_path = out_dir.join("new.bin");
 
-    // Compile with gcc (aligned with build-code.sh flags).
-    let (ok, gcc_out) = run_with_timeout(
+    // The same words as in build-code.sh.
+    let (ok, gcc_out) = run(
         Command::new("gcc")
             .args([
                 "-O2",
@@ -308,13 +330,14 @@ pub fn check(
                 "-fno-plt",
                 "-ffunction-sections",
                 "-mno-red-zone",
+                // Else gcc aligns every table of 32 bytes to 32, though nothing asked for it.
+                "-malign-data=abi",
                 "-Werror=implicit-function-declaration",
                 "-c",
             ])
             .arg(&src_dst)
             .arg("-o")
             .arg(&obj_path),
-        TOOL_TIMEOUT,
     )?;
     if !ok {
         let preview: String = gcc_out.lines().take(20).collect::<Vec<_>>().join("\n");
@@ -326,7 +349,8 @@ pub fn check(
     let obj_bytes = fs::read(&obj_path)?;
     let obj = object::File::parse(obj_bytes.as_slice()).context("parsing new.o")?;
     for section in obj.sections() {
-        if section.align() > MAX_ALIGN {
+        // The block is put at a multiple of 16. For code more is only a wish for speed, for a constant it is a promise.
+        if section.kind() != SectionKind::Text && section.align() > MAX_ALIGN {
             reasons.push(format!(
                 "section {} has alignment {} (max {MAX_ALIGN}): use unaligned loads",
                 section.name().unwrap_or("?"),
@@ -359,7 +383,7 @@ pub fn check(
 
     // Link with flat.ld (rejects mutable data / BSS).
     let flat_ld = find_flat_ld()?;
-    let (ok, ld_out) = run_with_timeout(
+    let (ok, ld_out) = run(
         Command::new("ld")
             .arg("-T")
             .arg(&flat_ld)
@@ -367,7 +391,6 @@ pub fn check(
             .arg(&obj_path)
             .arg("-o")
             .arg(&elf_path),
-        TOOL_TIMEOUT,
     )?;
     if !ok {
         let preview: String = ld_out.lines().take(20).collect::<Vec<_>>().join("\n");
@@ -381,7 +404,8 @@ pub fn check(
     let mut has_entry_at_zero = false;
     let mut code_end = 0u64;
     for sym in elf.symbols() {
-        if sym.name() == Ok("kinship_new") && sym.address() == 0 {
+        // `ld -e` leaves an undefined symbol of that name at 0 when there is no such function.
+        if sym.name() == Ok("kinship_new") && sym.is_definition() && sym.address() == 0 {
             has_entry_at_zero = true;
         }
         if sym.kind() == SymbolKind::Text && sym.is_definition() {
@@ -393,12 +417,11 @@ pub fn check(
     }
 
     // Extract raw flat binary.
-    let (ok, objcopy_out) = run_with_timeout(
+    let (ok, objcopy_out) = run(
         Command::new("objcopy")
             .args(["-O", "binary"])
             .arg(&elf_path)
             .arg(&bin_path),
-        TOOL_TIMEOUT,
     )?;
     if !ok {
         reasons.push(format!("objcopy failed: {objcopy_out}"));
@@ -412,11 +435,10 @@ pub fn check(
     }
 
     let code_bytes = (code_end as usize).min(total_bytes);
-    let needs = if code_bytes > 0 {
-        check_code_instructions(&bin[..code_bytes], total_bytes, cpu_flags, &mut reasons)
-    } else {
-        BTreeSet::new()
-    };
+    if code_bytes == 0 {
+        reasons.push("kinship_new has no length: it must be a function of C".into());
+    }
+    let needs = check_code_instructions(&bin[..code_bytes], total_bytes, cpu_flags, &mut reasons);
 
     finish(out_dir, reasons, total_bytes, code_bytes, needs, room)
 }
@@ -429,7 +451,8 @@ fn finish(
     needs: BTreeSet<String>,
     room: usize,
 ) -> anyhow::Result<GateReport> {
-    reasons.dedup();
+    let mut told = BTreeSet::new();
+    reasons.retain(|reason| told.insert(reason.clone()));
     let report = GateReport {
         passed: reasons.is_empty(),
         reasons,

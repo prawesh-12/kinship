@@ -2,6 +2,7 @@
 //! Estimates how many exported functions in ELF libraries qualify for a door,
 //! have free room, look judgeable (no syscall/indirect call), and have a loop.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -21,17 +22,25 @@ pub struct LibrarySurvey {
     pub room_bytes: usize,
 }
 
-fn inspect_code(code: &[u8]) -> (bool, bool) {
-    let mut decoder = Decoder::with_ip(64, code, 0, DecoderOptions::NONE);
-    let mut judgeable = true;
-    let mut has_loop = false;
+/// What a function does by itself, seen from the outside.
+struct Seen {
+    /// Nothing in it that a twin cannot run: no system call, no jump or call to a place that only a run knows.
+    simple: bool,
+    has_loop: bool,
+    /// The addresses it calls or leaves to.
+    leads_to: Vec<u64>,
+}
 
+fn look(code: &[u8], address: u64) -> Seen {
+    let mut decoder = Decoder::with_ip(64, code, address, DecoderOptions::NONE);
+    let mut seen = Seen { simple: true, has_loop: false, leads_to: Vec::new() };
+    let own = address..address + code.len() as u64;
     while decoder.can_decode() {
         let instr = decoder.decode();
-        let m = instr.mnemonic();
-        if matches!(
-            m,
-            Mnemonic::Syscall
+        let forbidden = matches!(
+            instr.mnemonic(),
+            Mnemonic::INVALID
+                | Mnemonic::Syscall
                 | Mnemonic::Sysenter
                 | Mnemonic::Int
                 | Mnemonic::Cpuid
@@ -39,24 +48,29 @@ fn inspect_code(code: &[u8]) -> (bool, bool) {
                 | Mnemonic::Rdtscp
                 | Mnemonic::In
                 | Mnemonic::Out
-        ) || instr.is_privileged()
-        {
-            judgeable = false;
-        }
+        );
+        seen.simple &= !forbidden && !instr.is_privileged();
         match instr.flow_control() {
-            FlowControl::IndirectBranch | FlowControl::IndirectCall => {
-                judgeable = false;
-            }
-            FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch => {
-                if instr.near_branch_target() < instr.ip() {
-                    has_loop = true;
+            FlowControl::IndirectBranch | FlowControl::IndirectCall => seen.simple = false,
+            FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch | FlowControl::Call => {
+                let target = instr.near_branch_target();
+                if !own.contains(&target) {
+                    seen.leads_to.push(target);
+                } else if target < instr.ip() && instr.flow_control() != FlowControl::Call {
+                    seen.has_loop = true;
                 }
             }
             _ => {}
         }
     }
+    seen
+}
 
-    (judgeable, has_loop)
+/// Whether the function at `address`, and all that it calls, `deep` calls down, can run in a twin. A place that is no
+/// named function, such as an entry of the table of other libraries' functions, cannot be followed.
+fn can_be_judged(seen: &BTreeMap<u64, Seen>, address: u64, deep: usize) -> bool {
+    let Some(one) = seen.get(&address) else { return false };
+    one.simple && (one.leads_to.is_empty() || deep > 0 && one.leads_to.iter().all(|to| can_be_judged(seen, *to, deep - 1)))
 }
 
 /// Analyze one ELF shared library file.
@@ -75,31 +89,31 @@ pub fn survey_file(path: &Path) -> anyhow::Result<LibrarySurvey> {
     let mut judgeable_estimate = 0usize;
     let mut worth_it = 0usize;
 
+    // Two names of one place are one function.
+    let mut functions: BTreeMap<u64, &[u8]> = BTreeMap::new();
     for func in &lib.functions {
         let entry = (func.address - lib.code.address) as usize;
-        let f_end = (entry + func.size as usize).min(seg.len());
-        if entry >= seg.len() {
+        if let Some(code) = seg.get(entry..entry + func.size as usize) {
+            functions.insert(func.address, code);
+        }
+    }
+    let seen: BTreeMap<u64, Seen> = functions.iter().map(|(address, code)| (*address, look(code, *address))).collect();
+    let free = door::room(&seg, end, dummy.len());
+    for (address, code) in &functions {
+        let entry = (address - lib.code.address) as usize;
+        if !free.is_some_and(|free| door::redirect(&seg, entry, free, &dummy).is_ok()) {
             continue;
         }
-
-        let has_door = door::room(&seg, end, dummy.len())
-            .is_some_and(|free| door::redirect(&seg, entry, free, &dummy).is_ok());
-        if has_door {
-            can_have_door += 1;
-        }
-
-        let (judgeable, has_loop) = inspect_code(&seg[entry..f_end]);
-        if has_door && judgeable {
+        can_have_door += 1;
+        if can_be_judged(&seen, *address, 5) {
             judgeable_estimate += 1;
-        }
-        if has_door && judgeable && has_loop && func.size >= 64 && func.size <= 4096 {
-            worth_it += 1;
+            worth_it += usize::from((64..=4096).contains(&code.len()) && seen[address].has_loop);
         }
     }
 
     Ok(LibrarySurvey {
         file: path.display().to_string(),
-        total_functions: lib.functions.len(),
+        total_functions: functions.len(),
         can_have_door,
         judgeable_estimate,
         worth_it,
@@ -122,6 +136,6 @@ pub fn format(results: &[LibrarySurvey]) -> String {
             short, r.total_functions, r.can_have_door, r.judgeable_estimate, r.worth_it, r.room_bytes
         ));
     }
-    lines.push("note: judgeable is a static estimate (no indirect calls/syscalls inside function body)".into());
+    lines.push("judgeable is an estimate from the outside: no system call and no indirect jump, five calls deep".into());
     lines.join("\n")
 }

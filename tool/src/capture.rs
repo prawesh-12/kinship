@@ -1,32 +1,46 @@
-//! Stopping a scout at live function calls via VMM `Catch`/`Caught`/`LetOn`
-//! and converting captured virtax processor state into `kinship_twin::State`.
+//! Stopping a scout at real calls (`Catch`, `Caught`, `LetOn` of its vmm) and judging new code on each of them.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail};
-use kinship_plan::record::Record;
-use kinship_twin::callfile::{CallHeader, write_call_file};
+use anyhow::{Context, bail, ensure};
+use kinship_plan::record::{PageEdit, Record};
+use kinship_twin::callfile::{CallFile, CallHeader, write_call_file};
 use kinship_twin::pages::{Page, Put, Source, Tape};
+use kinship_twin::speed::{self, LoopPlace};
 use kinship_twin::state::{State, Vector};
 use kinship_twin::{Call, Outcome, Returns, Version};
 use serde::{Deserialize, Serialize};
 use virtax_host_module::Control;
-use virtax_vmm::{CatchRequest, CaughtRequest, LetOnRequest, SampleRequest, Trap};
+use virtax_vmm::{CatchRequest, CaughtRequest, LetOnRequest, SampleRequest, Trap, caught_answer};
 
+use crate::apply::sha256_hex;
 use crate::atlas;
 use crate::edits;
 use crate::host;
 use crate::library::Card;
-use crate::scout::{self, Scout};
+use crate::output;
+use crate::scout::Scout;
 use crate::whereis::Place;
 
-/// Reads guest physical pages directly from a held scout via `virtax_host`.
-pub struct ScoutSource<'a> {
-    pub control: &'a Control,
-    pub region: &'a str,
-    pub size: u64,
+/// Fewer judged calls than this never make a verdict.
+const LEAST_CALLS: usize = 100;
+/// How many times more stops than judged calls are made, to meet the rare sizes too.
+const MOST_STOPS_FOR_A_CALL: usize = 50;
+const LONGEST: Duration = Duration::from_secs(600);
+/// Calls of each kind that are timed.
+const TIMED: usize = 3;
+/// Nanoseconds that a call may lose: the jump through the door costs about one, whatever the new code does.
+const DOOR_COST: f64 = 2.0;
+/// Bytes at the end of the free place that the timing loop needs: it is never given to new code.
+pub const LOOP_ROOM: usize = speed::LOOP_STUB_LEN + 1;
+
+/// A held scout's memory, straight through its layers.
+struct ScoutSource<'a> {
+    control: &'a Control,
+    region: &'a str,
+    size: u64,
 }
 
 impl Source for ScoutSource<'_> {
@@ -38,232 +52,221 @@ impl Source for ScoutSource<'_> {
     }
 }
 
-/// Convert a virtax `Processor` protobuf snapshot into `kinship_twin::State`.
-pub fn processor_to_state(proc_state: &virtax_vmm::proto::saved::Processor) -> State {
-    let msrs = proc_state
-        .msrs
-        .iter()
-        .map(|m| (m.index, m.data))
-        .collect();
+fn state_of(processor: &virtax_vmm::proto::saved::Processor) -> State {
     State {
-        regs: proc_state.regs.clone(),
-        sregs: proc_state.sregs.clone(),
-        vector: Vector::Xsave(proc_state.xsave.clone()),
-        xcrs: proc_state.xcrs.clone(),
-        cpuid: proc_state.cpuid.clone(),
-        msrs,
+        regs: processor.regs.clone(),
+        sregs: processor.sregs.clone(),
+        vector: Vector::Xsave(processor.xsave.clone()),
+        xcrs: processor.xcrs.clone(),
+        cpuid: processor.cpuid.clone(),
+        msrs: processor.msrs.iter().map(|msr| (msr.index, msr.data)).collect(),
     }
 }
 
-/// Size bucket label for call stratification (architecture section 5.3).
-pub fn size_bucket(size: u64) -> &'static str {
+/// The kind a call is of, by its size: verdicts must rest on small and large calls alike.
+pub fn kind(size: Option<u64>) -> &'static str {
     match size {
-        0 => "0",
-        1..=15 => "1-15",
-        16..=255 => "16-255",
-        256..=4095 => "256-4095",
-        4096..=65535 => "4096-65535",
-        _ => "65536-",
+        None => "any",
+        Some(0) => "0",
+        Some(1..=15) => "1-15",
+        Some(16..=255) => "16-255",
+        Some(256..=4095) => "256-4095",
+        Some(4096..=65535) => "4096-65535",
+        Some(_) => "65536-",
     }
 }
 
-/// Extract the n-th integer argument from raw x86-64 `kvm_regs` bytes (SysV ABI).
-pub fn integer_arg(regs_bytes: &[u8], index: usize) -> Option<u64> {
-    // Field offsets in struct kvm_regs:
-    // rdi=104, rsi=96, rdx=16, rcx=24, r8=32, r9=40 (all u64 LE)
-    let off = match index {
-        0 => 104, // rdi
-        1 => 96,  // rsi
-        2 => 16,  // rdx
-        3 => 24,  // rcx
-        4 => 32,  // r8
-        5 => 40,  // r9
-        _ => return None,
-    };
-    let slice = regs_bytes.get(off..off + 8)?;
-    Some(u64::from_le_bytes(slice.try_into().ok()?))
+fn argument(state: &State, index: usize) -> anyhow::Result<u64> {
+    let regs = state.regs()?;
+    [regs.rdi, regs.rsi, regs.rdx, regs.rcx, regs.r8, regs.r9]
+        .get(index)
+        .copied()
+        .with_context(|| format!("the card asks for argument {index}: only 0 to 5 are in registers"))
 }
 
-pub fn returns_from_card(card: &Card) -> anyhow::Result<Returns> {
+fn returns(card: &Card) -> anyhow::Result<Returns> {
     match card.returns.as_str() {
         "integer" => Ok(Returns::Integer),
         "integer32" => Ok(Returns::Integer32),
         "nothing" => Ok(Returns::Nothing),
-        "float" => bail!("returns: \"float\" is not supported by the twin judge"),
-        other => bail!("unknown card.returns value: {other}"),
+        other => bail!("a function that returns \"{other}\" cannot be judged"),
     }
 }
 
-/// Resolve the virtual breakpoint address for `place.entry_page` inside a scout.
-pub async fn resolve_breakpoint(
-    scout: &Scout,
-    place: &Place,
-    pid_override: Option<u32>,
-) -> anyhow::Result<u64> {
-    let lines = atlas::of_family(&place.base, &scout.point).await?;
-    let candidates: Vec<&atlas::Line> = lines
+/// The function's address as the scout's programs see it.
+async fn address(scout: &Scout, place: &Place, pid: Option<u32>) -> anyhow::Result<u64> {
+    let lines = atlas::of_family(&place.base, &place.machine).await?;
+    let mut hits: BTreeMap<u64, usize> = lines
         .iter()
-        .filter(|l| l.page == place.entry_page && l.address.is_some())
-        .filter(|l| pid_override.is_none_or(|pid| l.pid == Some(pid)))
+        .filter(|line| line.page == place.entry_page && pid.is_none_or(|pid| line.pid == Some(pid)))
+        .filter_map(|line| Some((line.address?, 0)))
         .collect();
-
-    if candidates.is_empty() {
-        bail!(
-            "no mapped virtual address found for entry page {} in atlas",
-            place.entry_page
-        );
-    }
-
-    let chosen = if candidates.len() == 1 || pid_override.is_some() {
-        candidates[0]
-    } else {
-        // Sample briefly to pick the address that is actually executing most often.
+    ensure!(!hits.is_empty(), "no program of the family has the page of {} mapped", place.function.name);
+    if hits.len() > 1 {
         let mut orders = scout.orders();
-        let mut hits: BTreeMap<u64, usize> = BTreeMap::new();
-        for _ in 0..50 {
-            if let Ok(resp) = orders.sample(SampleRequest {}).await {
-                for p in resp.into_inner().places {
-                    if p.user && p.page == Some(place.entry_page) {
-                        *hits.entry(p.address & !4095).or_default() += 1;
-                    }
+        for _ in 0..100 {
+            for at in orders.sample(SampleRequest {}).await?.into_inner().places {
+                if at.user
+                    && at.page == Some(place.entry_page)
+                    && let Some(count) = hits.get_mut(&(at.address & !4095))
+                {
+                    *count += 1;
                 }
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        candidates
-            .iter()
-            .copied()
-            .max_by_key(|l| hits.get(&l.address.unwrap_or(0)).copied().unwrap_or(0))
-            .unwrap_or(candidates[0])
-    };
-
-    let base_va = chosen.address.context("atlas line missing virtual address")?;
-    Ok(base_va + (place.entry % 4096) as u64)
-}
-
-/// Build `undo` `Put`s reverting any active door edits of the same function in the scout.
-pub fn undo_puts(control: &Control, region: &str, records: &[Record], fn_name: &str) -> Vec<Put> {
-    let mut puts = Vec::new();
-    for rec in records {
-        if rec.function.name != fn_name {
-            continue;
-        }
-        for edit in &rec.edits {
-            if !edit.layer.ends_with(".door") {
-                continue;
-            }
-            let Ok(page) = host::page(control, region, edit.page) else {
-                continue;
-            };
-            let start = edit.offset as usize;
-            let end = start + edit.new.len();
-            if end <= 4096 && &page[start..end] == edit.new.as_slice() {
-                puts.push(Put {
-                    page: edit.page,
-                    offset: start,
-                    bytes: edit.old.clone(),
-                });
-            }
-        }
     }
-    puts
+    let page = hits.iter().max_by_key(|(_, count)| **count).map_or(0, |(address, _)| *address);
+    Ok(page + (place.entry % 4096) as u64)
 }
 
-/// Capture `calls` live stops without judging (used by `capture --check` and `--keep`).
-pub async fn capture(
-    control: &Control,
-    card: &Card,
-    place: &Place,
+async fn next_stop(orders: &mut host::Orders) -> anyhow::Result<Option<caught_answer::Held>> {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        if let Some(held) = orders.caught(CaughtRequest {}).await?.into_inner().held {
+            return Ok(Some(held));
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    Ok(None)
+}
+
+/// Stops the scout at each call of the function and shows `each` its state, until that says it has enough. The scout
+/// runs freely again afterwards, also after an error.
+async fn each_stop(
     scout: &Scout,
-    calls: usize,
+    place: &Place,
     skip: usize,
-    pid_override: Option<u32>,
-    keep_dir: Option<&Path>,
-) -> anyhow::Result<Vec<f64>> {
-    let address = resolve_breakpoint(scout, place, pid_override).await?;
+    pid: Option<u32>,
+    mut each: impl FnMut(State) -> anyhow::Result<bool>,
+) -> anyhow::Result<()> {
+    let address = address(scout, place, pid).await?;
     let mut orders = scout.orders();
-    orders
-        .catch(CatchRequest {
-            trap: Some(Trap {
-                address,
-                page: place.entry_page,
-            }),
-        })
-        .await
-        .context("Catch RPC failed")?;
-
-    let mut stop_ms = Vec::with_capacity(calls);
-    let mut skipped = 0usize;
-    let mut captured = 0usize;
-    let deadline = Instant::now() + Duration::from_secs(600);
-
-    let result: anyhow::Result<()> = async {
-        while captured < calls {
-            if Instant::now() >= deadline {
-                bail!("capture timed out after {captured}/{calls} calls");
-            }
-            let wait_start = Instant::now();
-            let held = loop {
-                if let Some(h) = orders.caught(CaughtRequest {}).await?.into_inner().held {
-                    break h;
-                }
-                if wait_start.elapsed() >= Duration::from_secs(10) {
-                    bail!("nobody called {} within 10s", card.name);
-                }
-                tokio::time::sleep(Duration::from_millis(1)).await;
+    let trap = Trap { address, page: place.entry_page };
+    orders.catch(CatchRequest { trap: Some(trap) }).await.context("the scout cannot be stopped: is our vmm running")?;
+    let start = Instant::now();
+    let done = async {
+        for number in 0.. {
+            let Some(held) = next_stop(&mut orders).await? else {
+                ensure!(number > 0, "nobody calls {} within 10 s", place.function.name);
+                return Ok(());
             };
-
-            if skipped < skip {
-                skipped += 1;
-                orders.let_on(LetOnRequest {}).await?;
-                continue;
+            let mut enough = start.elapsed() > LONGEST;
+            if number >= skip {
+                let state = state_of(&held.processor.context("the vmm gave no state of the caught processor")?);
+                let rip = state.regs()?.rip;
+                ensure!(rip == address, "the scout stands at {rip:#x}, not at the function");
+                // Judging blocks, and what the scout is asked runs beside it.
+                enough |= tokio::task::block_in_place(|| each(state))?;
             }
-
-            let hold_start = Instant::now();
-            if let Some(dir) = keep_dir
-                && let Some(proc_state) = held.processor.as_ref()
-            {
-                std::fs::create_dir_all(dir)?;
-                let state = processor_to_state(proc_state);
-                let args: Vec<u64> = (0..card.arguments)
-                    .filter_map(|i| integer_arg(&state.regs, i))
-                    .collect();
-                let mut src = ScoutSource {
-                    control,
-                    region: &scout.region.name,
-                    size: place.size,
-                };
-                let mut tape = Tape::new(&mut src);
-                let header = CallHeader {
-                    state,
-                    memory: place.size,
-                    function: card.name.clone(),
-                    build_id: place.function.build_id.clone(),
-                    number: captured as u32,
-                    args,
-                };
-                let path = dir.join(format!("{captured}.call"));
-                write_call_file(&path, &header, &mut tape)?;
+            if enough {
+                return Ok(());
             }
-
-            stop_ms.push(hold_start.elapsed().as_secs_f64() * 1000.0);
             orders.let_on(LetOnRequest {}).await?;
-            captured += 1;
         }
         Ok(())
     }
     .await;
+    let freed = orders.catch(CatchRequest { trap: None }).await;
+    done?;
+    freed.context("the scout still stands still")?;
+    Ok(())
+}
 
-    let _ = orders.catch(CatchRequest { trap: None }).await;
-    result?;
-    Ok(stop_ms)
+/// One version to judge: the bytes it changes, over the original.
+#[derive(Debug, Clone)]
+pub struct Candidate {
+    name: String,
+    sha256: String,
+    puts: Vec<Put>,
+}
+
+fn puts<'a>(edits: impl IntoIterator<Item = &'a PageEdit>) -> Vec<Put> {
+    edits
+        .into_iter()
+        .map(|edit| Put { page: edit.page, offset: edit.offset as usize, bytes: edit.new.clone() })
+        .collect()
+}
+
+impl Candidate {
+    /// New code from a file, put where `apply` would put it.
+    pub fn new(place: &Place, file: &Path) -> anyhow::Result<Self> {
+        let code = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+        let (code_edit, door_edits) = edits::edits(place, &code, "judged")?;
+        Ok(Self {
+            // The gate names every version new.bin: its folder tells them apart.
+            name: file
+                .parent()
+                .filter(|_| file.ends_with("new.bin"))
+                .and_then(Path::file_name)
+                .or(file.file_name())
+                .map_or_else(|| "new.bin".into(), |name| name.to_string_lossy().into_owned()),
+            sha256: sha256_hex(&code),
+            puts: puts(door_edits.iter().chain([&code_edit])),
+        })
+    }
+
+    /// What was given out, byte for byte.
+    pub fn shipped(record: &Record) -> Self {
+        let code = record.edits.iter().find(|edit| !is_door(edit));
+        Self {
+            name: record.id.clone(),
+            sha256: code.map(|edit| sha256_hex(&edit.new)).unwrap_or_default(),
+            puts: puts(&record.edits),
+        }
+    }
+}
+
+pub fn is_door(edit: &PageEdit) -> bool {
+    edit.layer.ends_with(".door")
+}
+
+/// Puts the original's bytes back wherever a door of `function` is open: the old twin always runs the original.
+fn undo(records: &[Record], function: &str, tape: &mut Tape<'_>) -> anyhow::Result<Vec<Put>> {
+    let mut puts = Vec::new();
+    let doors = records.iter().filter(|one| one.function.name == function).flat_map(|one| &one.edits);
+    for edit in doors.filter(|edit| is_door(edit)) {
+        let at = edit.offset as usize;
+        if let Some(page) = tape.page(edit.page)?
+            && page[at..at + edit.new.len()] == edit.new[..]
+        {
+            puts.push(Put { page: edit.page, offset: at, bytes: edit.old.clone() });
+        }
+    }
+    Ok(puts)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CallIssue {
     pub call: usize,
     pub size: Option<u64>,
+    /// What differed, in words that say nothing about the machine's memory.
+    pub what: String,
+    /// All of it. Stays on this server.
     pub why: String,
+}
+
+impl CallIssue {
+    pub fn text(&self) -> String {
+        match self.size {
+            Some(size) => format!("call {} ({size} bytes): {}", self.call, self.what),
+            None => format!("call {}: {}", self.call, self.what),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Nanoseconds {
+    pub old: Vec<(u64, f64)>,
+    pub new: Vec<(u64, f64)>,
+}
+
+/// The old time divided by the new one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Faster {
+    pub best: f64,
+    pub worst: f64,
+    pub at_sizes_with_5_percent: Vec<(u64, f64)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -277,7 +280,14 @@ pub struct Verdict {
     pub not_finished: Vec<CallIssue>,
     pub cannot_be_judged: Vec<CallIssue>,
     pub old_against_old_different: usize,
+    /// How many calls of each kind the scout made, judged or not: how the program really calls the function.
     pub sizes: BTreeMap<String, usize>,
+    /// Kinds that occur, but of which only few calls were judged.
+    pub thin: Vec<String>,
+    /// The largest size that gave the same, below the smallest that did not.
+    pub same_up_to: Option<u64>,
+    pub nanoseconds: Nanoseconds,
+    pub faster: Option<Faster>,
     pub accepted: bool,
     pub sha256: String,
     pub scout: String,
@@ -286,264 +296,469 @@ pub struct Verdict {
     pub max_stop_ms: f64,
 }
 
-fn utc_now_iso() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    format!("{secs}")
+impl Verdict {
+    /// The call that shows best what is wrong: the smallest.
+    pub fn smallest_issue(&self) -> Option<&CallIssue> {
+        self.different.iter().chain(&self.not_finished).min_by_key(|issue| issue.size)
+    }
+
+    pub fn is_refused(&self) -> bool {
+        !self.different.is_empty() || !self.not_finished.is_empty()
+    }
+
+    /// Whether it is worth giving out: faster at one size, and slower at none that matters.
+    pub fn gain(&self) -> Result<(), String> {
+        let Some(faster) = &self.faster else {
+            return Err("its speed could not be measured".into());
+        };
+        let lost = |size: u64| {
+            let at = |of: &[(u64, f64)]| of.iter().find(|one| one.0 == size).map_or(0.0, |one| one.1);
+            at(&self.nanoseconds.new) - at(&self.nanoseconds.old)
+        };
+        let slow = faster.at_sizes_with_5_percent.iter().find(|(size, times)| *times < 0.97 && lost(*size) > DOOR_COST);
+        match slow {
+            Some((size, times)) => Err(format!("it is slower at {size} bytes: {times:.2} times the speed")),
+            None if faster.best < 1.1 => Err(format!("it is not faster: at best {:.2} times the speed", faster.best)),
+            None => Ok(()),
+        }
+    }
+
+    pub fn exit_code(&self) -> i32 {
+        match (self.accepted, self.is_refused() && self.old_against_old_different == 0) {
+            (true, _) => output::EXIT_OK,
+            (false, true) => output::EXIT_FAIL,
+            (false, false) => output::EXIT_CANNOT_JUDGE,
+        }
+    }
+
+    /// One line for people.
+    pub fn text(&self) -> String {
+        let end = if let Some(issue) = self.smallest_issue() {
+            let count = self.different.len() + self.not_finished.len();
+            format!("REFUSED    wrong in {count} of {} calls, smallest: {}", self.judged, issue.text())
+        } else if self.accepted {
+            let times = self.faster.iter().flat_map(|faster| &faster.at_sizes_with_5_percent);
+            let times: Vec<_> = times.map(|(size, times)| format!("{size} B {times:.1}x")).collect();
+            format!("accepted   {} of {} the same   {}", self.same, self.judged, times.join("   "))
+        } else {
+            format!(
+                "CANNOT BE JUDGED    {} of {} calls judged (at least {LEAST_CALLS} are needed), old against old: {} differ",
+                self.judged, self.calls, self.old_against_old_different
+            )
+        };
+        let thin = if self.thin.is_empty() {
+            String::new()
+        } else {
+            format!("\n  few calls of size {}", self.thin.join(", "))
+        };
+        format!("{} {:<20} {end}{thin}", self.function, self.version)
+    }
 }
 
-/// Judge a single candidate binary (or old-against-old when `code_bin` is `None`)
-/// against live calls caught in `scout`. When `existing_record` is supplied,
-/// its exact shipped `edits` are tested instead of allocating a new free slot.
+#[derive(Default)]
+struct Found {
+    same: Vec<Option<u64>>,
+    different: Vec<CallIssue>,
+    not_finished: Vec<CallIssue>,
+    cannot: Vec<CallIssue>,
+    /// Size, old and new nanoseconds of the calls that were timed, by kind.
+    times: BTreeMap<&'static str, Vec<(u64, f64, f64)>>,
+}
+
+/// Judges call after call, and adds up. With no candidate: old against old.
+struct Judging<'a> {
+    card: &'a Card,
+    place: &'a Place,
+    records: &'a [Record],
+    candidates: &'a [Candidate],
+    returns: Returns,
+    wanted: usize,
+    seen: BTreeMap<&'static str, usize>,
+    taken: BTreeMap<&'static str, usize>,
+    old_differ: usize,
+    found: Vec<Found>,
+    stop_ms: Vec<f64>,
+}
+
+impl<'a> Judging<'a> {
+    fn new(
+        card: &'a Card,
+        place: &'a Place,
+        records: &'a [Record],
+        candidates: &'a [Candidate],
+        wanted: usize,
+    ) -> anyhow::Result<Self> {
+        Ok(Self {
+            card,
+            place,
+            records,
+            candidates,
+            returns: returns(card)?,
+            wanted,
+            seen: BTreeMap::new(),
+            taken: BTreeMap::new(),
+            old_differ: 0,
+            found: (0..candidates.len().max(1)).map(|_| Found::default()).collect(),
+            stop_ms: Vec::new(),
+        })
+    }
+
+    fn calls(&self) -> usize {
+        self.taken.values().sum()
+    }
+
+    fn quota(&self) -> usize {
+        self.wanted.div_ceil(self.seen.len().max(1))
+    }
+
+    fn has_enough(&self) -> bool {
+        self.calls() >= self.wanted || self.seen.values().sum::<usize>() >= self.wanted * MOST_STOPS_FOR_A_CALL
+    }
+
+    /// The size of this call, if it is to be judged: each kind that occurs gets as many.
+    fn take(&mut self, state: &State) -> anyhow::Result<Option<Option<u64>>> {
+        let size = self.card.size_argument.map(|index| argument(state, index)).transpose()?;
+        let kind = kind(size);
+        *self.seen.entry(kind).or_default() += 1;
+        if self.taken.get(kind).copied().unwrap_or(0) >= self.quota() {
+            return Ok(None);
+        }
+        *self.taken.entry(kind).or_default() += 1;
+        Ok(Some(size))
+    }
+
+    fn judge(&mut self, state: State, size: Option<u64>, source: &mut dyn Source) -> anyhow::Result<()> {
+        let start = Instant::now();
+        let number = self.calls();
+        let call = Call { state, memory: self.place.size, number: number as u32 };
+        let mut tape = Tape::new(source);
+        let undo = undo(self.records, &self.card.name, &mut tape)?;
+        let version = |candidate: &Candidate| Version {
+            name: candidate.name.clone(),
+            puts: undo.iter().chain(&candidate.puts).cloned().collect(),
+        };
+        let old = Version { name: "old".into(), puts: undo.clone() };
+        let versions: Vec<Version> = match self.candidates {
+            [] => vec![old.clone()],
+            all => all.iter().map(version).collect(),
+        };
+        let limits = kinship_twin::default_limits();
+        let outcomes = kinship_twin::judge_on_tape(&call, &mut tape, &old, &versions, &limits, self.returns)?;
+
+        let mut old_differs = false;
+        for (outcome, found) in outcomes.iter().zip(&mut self.found) {
+            let issue = |what: &str, why: String| CallIssue { call: number, size, what: what.into(), why };
+            match outcome {
+                Outcome::Same => found.same.push(size),
+                Outcome::Different { register, bytes, first } => {
+                    let what = match register.as_deref() {
+                        Some("rax" | "eax") => "the result",
+                        Some(_) => "a register that must be kept",
+                        None => "memory",
+                    };
+                    let why = format!("register {register:?}, {bytes} bytes of memory, first at {first:#x?}");
+                    old_differs |= self.candidates.is_empty();
+                    found.different.push(issue(what, why));
+                }
+                Outcome::NotFinished { why } => {
+                    found.not_finished.push(issue("it did not return, or touched what the original does not", why.clone()));
+                }
+                Outcome::CannotJudge { why } => {
+                    old_differs |= why == kinship_twin::OLD_DIFFERS;
+                    found.cannot.push(issue("this call cannot be judged", why.clone()));
+                }
+            }
+        }
+        self.old_differ += usize::from(old_differs);
+
+        if outcomes.iter().all(|outcome| *outcome == Outcome::Same)
+            && let Err(why) = self.time(&call, size, &old, &versions, &mut tape)
+        {
+            eprintln!("call {number} is not timed: {why:#}");
+        }
+        self.stop_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+        Ok(())
+    }
+
+    fn time(
+        &mut self,
+        call: &Call,
+        size: Option<u64>,
+        old: &Version,
+        versions: &[Version],
+        tape: &mut Tape<'_>,
+    ) -> anyhow::Result<()> {
+        let kind = kind(size);
+        let timed = self.found[0].times.get(kind).map_or(0, Vec::len);
+        if self.candidates.is_empty() || !self.card.repeatable || self.card.arguments > 5 || timed >= TIMED {
+            return Ok(());
+        }
+        let offset = 4096 - LOOP_ROOM;
+        let page = self.place.free_page;
+        let used = versions.iter().flat_map(|one| &one.puts);
+        let free = tape.page(page)?.is_some_and(|bytes| bytes[offset..].iter().all(|byte| *byte == 0))
+            && used.filter(|put| put.page == page).all(|put| put.offset + put.bytes.len() <= offset);
+        ensure!(free, "the last {LOOP_ROOM} bytes of the free place are in use");
+
+        let entry_va = call.state.regs()?.rip;
+        let loop_va = entry_va - self.place.entry as u64 + (self.place.free_start() + offset) as u64;
+        let place = LoopPlace { entry_va, loop_va, page, offset };
+        let all: Vec<Vec<Put>> = [old].into_iter().chain(versions).map(|one| one.puts.clone()).collect();
+        let times = speed::measure(&call.state, call.memory, place, tape, &all, &kinship_twin::default_limits())?;
+        for (found, new) in self.found.iter_mut().zip(&times[1..]) {
+            found.times.entry(kind).or_default().push((size.unwrap_or(0), times[0], *new));
+        }
+        Ok(())
+    }
+
+    fn verdicts(mut self, scout: &str) -> Vec<Verdict> {
+        self.stop_ms.sort_by(f64::total_cmp);
+        let (calls, quota) = (self.calls(), self.quota());
+        let all: usize = self.seen.values().sum();
+        let few = |kind: &&&'static str| self.taken.get(**kind).copied().unwrap_or(0) * 2 < quota;
+        let thin: Vec<String> = self.seen.keys().filter(few).map(ToString::to_string).collect();
+        let mut names = self.candidates.iter().map(|one| (one.name.clone(), one.sha256.clone()));
+        let found = std::mem::take(&mut self.found);
+        found
+            .into_iter()
+            .map(|found| {
+                let (version, sha256) = names.next().unwrap_or_else(|| ("old against old".into(), String::new()));
+                let judged = found.same.len() + found.different.len() + found.not_finished.len();
+                let (nanoseconds, faster) = speeds(found.times, &self.seen, all);
+                let mut verdict = Verdict {
+                    function: self.card.name.clone(),
+                    version,
+                    calls,
+                    judged,
+                    same: found.same.len(),
+                    different: found.different,
+                    not_finished: found.not_finished,
+                    cannot_be_judged: found.cannot,
+                    old_against_old_different: self.old_differ,
+                    sizes: self.seen.iter().map(|(kind, count)| (kind.to_string(), *count)).collect(),
+                    thin: thin.clone(),
+                    same_up_to: None,
+                    nanoseconds,
+                    faster,
+                    accepted: false,
+                    sha256,
+                    scout: scout.to_string(),
+                    when: output::now(),
+                    median_stop_ms: self.stop_ms.get(self.stop_ms.len() / 2).copied().unwrap_or(0.0),
+                    max_stop_ms: self.stop_ms.last().copied().unwrap_or(0.0),
+                };
+                let wrong = verdict.smallest_issue().and_then(|issue| issue.size);
+                verdict.same_up_to = found.same.into_iter().flatten().filter(|size| Some(*size) < wrong).max();
+                verdict.accepted = verdict.old_against_old_different == 0
+                    && !verdict.is_refused()
+                    && judged >= LEAST_CALLS
+                    && judged * 100 >= calls * 95;
+                verdict
+            })
+            .collect()
+    }
+}
+
+/// The middle one of each kind's timed calls, and what they come to.
+fn speeds(
+    times: BTreeMap<&'static str, Vec<(u64, f64, f64)>>,
+    seen: &BTreeMap<&'static str, usize>,
+    all: usize,
+) -> (Nanoseconds, Option<Faster>) {
+    let mut nanoseconds = Nanoseconds::default();
+    let mut ratios = Vec::new();
+    for (kind, mut calls) in times {
+        calls.sort_by(|a, b| (a.1 / a.2).total_cmp(&(b.1 / b.2)));
+        let (size, old, new) = calls[calls.len() / 2];
+        nanoseconds.old.push((size, old));
+        nanoseconds.new.push((size, new));
+        ratios.push((size, old / new, seen.get(kind).copied().unwrap_or(0) * 20 >= all));
+    }
+    let by_size = |a: &(u64, f64), b: &(u64, f64)| a.0.cmp(&b.0);
+    nanoseconds.old.sort_by(by_size);
+    nanoseconds.new.sort_by(by_size);
+    let best = ratios.iter().map(|one| one.1).max_by(f64::total_cmp);
+    let worst = ratios.iter().map(|one| one.1).min_by(f64::total_cmp);
+    let mut often: Vec<_> = ratios.iter().filter(|one| one.2).map(|one| (one.0, one.1)).collect();
+    often.sort_by(by_size);
+    let faster = best.zip(worst).map(|(best, worst)| Faster { best, worst, at_sizes_with_5_percent: often });
+    (nanoseconds, faster)
+}
+
+/// Judges `candidates` side by side on the same live calls of `scout`, or old against old without any. The first
+/// `skip` calls go by.
 #[allow(clippy::too_many_arguments)]
-pub async fn judge_live(
+pub async fn judge(
     control: &Control,
     card: &Card,
     place: &Place,
     records: &[Record],
     scout: &Scout,
-    code_bin: Option<&Path>,
-    existing_record: Option<&Record>,
-    calls_wanted: usize,
-    skip: usize,
-) -> anyhow::Result<Verdict> {
-    let returns = returns_from_card(card)?;
-    let undo = undo_puts(control, &scout.region.name, records, &card.name);
-    let old_version = Version {
-        name: "old".into(),
-        puts: undo.clone(),
-    };
-
-    let (version_name, sha256, candidates) = if let Some(rec) = existing_record {
-        let sha = code_bin
-            .and_then(|p| std::fs::read(p).ok())
-            .map(|b| crate::apply::sha256_hex(&b))
-            .unwrap_or_default();
-        let mut puts = undo.clone();
-        for edit in &rec.edits {
-            puts.push(Put {
-                page: edit.page,
-                offset: edit.offset as usize,
-                bytes: edit.new.clone(),
-            });
-        }
-        (rec.id.clone(), sha, vec![Version { name: rec.id.clone(), puts }])
-    } else if let Some(bin_path) = code_bin {
-        let bin = std::fs::read(bin_path)
-            .with_context(|| format!("reading candidate {}", bin_path.display()))?;
-        let sha = crate::apply::sha256_hex(&bin);
-        let temp_id = edits::short_id(&card.name, 999);
-        let (code_ed, door_eds) = edits::edits(place, &bin, &temp_id)?;
-        let mut puts = undo.clone();
-        puts.push(Put {
-            page: code_ed.page,
-            offset: code_ed.offset as usize,
-            bytes: code_ed.new,
-        });
-        for d in door_eds {
-            puts.push(Put {
-                page: d.page,
-                offset: d.offset as usize,
-                bytes: d.new,
-            });
-        }
-        let name = bin_path
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "new.bin".into());
-        (name, sha, vec![Version { name: "new".into(), puts }])
-    } else {
-        ("old-vs-old".into(), String::new(), vec![old_version.clone()])
-    };
-
-    let address = resolve_breakpoint(scout, place, None).await?;
-    let mut orders = scout.orders();
-    orders
-        .catch(CatchRequest {
-            trap: Some(Trap {
-                address,
-                page: place.entry_page,
-            }),
-        })
-        .await?;
-
-    let mut judged = 0usize;
-    let mut same = 0usize;
-    let mut old_diff = 0usize;
-    let mut different = Vec::new();
-    let mut not_finished = Vec::new();
-    let mut cannot_be_judged = Vec::new();
-    let mut sizes: BTreeMap<String, usize> = BTreeMap::new();
-    let mut stop_ms = Vec::new();
-    let mut skipped = 0usize;
-    let mut call_num = 0usize;
-    let deadline = Instant::now() + Duration::from_secs(600);
-
-    let loop_res: anyhow::Result<()> = async {
-        while call_num < calls_wanted {
-            if Instant::now() >= deadline {
-                break;
-            }
-            let wait_start = Instant::now();
-            let held = loop {
-                if let Some(h) = orders.caught(CaughtRequest {}).await?.into_inner().held {
-                    break h;
-                }
-                if wait_start.elapsed() >= Duration::from_secs(10) {
-                    bail!("nobody called {} within 10s", card.name);
-                }
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            };
-
-            if skipped < skip {
-                skipped += 1;
-                orders.let_on(LetOnRequest {}).await?;
-                continue;
-            }
-
-            let hold_start = Instant::now();
-            let Some(proc_state) = held.processor.as_ref() else {
-                orders.let_on(LetOnRequest {}).await?;
-                continue;
-            };
-            let state = processor_to_state(proc_state);
-            let call_size = card
-                .size_argument
-                .and_then(|idx| integer_arg(&state.regs, idx));
-            if let Some(sz) = call_size {
-                *sizes.entry(size_bucket(sz).to_string()).or_default() += 1;
-            }
-
-            let call = Call {
-                state,
-                memory: place.size,
-                number: call_num as u32,
-            };
-            let mut src = ScoutSource {
-                control,
-                region: &scout.region.name,
-                size: place.size,
-            };
-            let limits = kinship_twin::default_limits();
-            let outcomes =
-                kinship_twin::judge_with_returns(&call, &mut src, &old_version, &candidates, &limits, returns)?;
-
-            stop_ms.push(hold_start.elapsed().as_secs_f64() * 1000.0);
-            orders.let_on(LetOnRequest {}).await?;
-
-            match outcomes.into_iter().next() {
-                Some(Outcome::Same) => {
-                    judged += 1;
-                    same += 1;
-                }
-                Some(Outcome::Different {
-                    register,
-                    bytes,
-                    first,
-                }) => {
-                    judged += 1;
-                    let why = match (register, first) {
-                        (Some(r), _) => format!("register {r} differs"),
-                        (None, Some(addr)) => format!("{bytes} bytes differ (first at {addr:#x})"),
-                        _ => format!("{bytes} bytes differ"),
-                    };
-                    if code_bin.is_none() {
-                        old_diff += 1;
-                    }
-                    different.push(CallIssue {
-                        call: call_num,
-                        size: call_size,
-                        why,
-                    });
-                }
-                Some(Outcome::NotFinished { why }) => {
-                    judged += 1;
-                    not_finished.push(CallIssue {
-                        call: call_num,
-                        size: call_size,
-                        why,
-                    });
-                }
-                Some(Outcome::CannotJudge { why }) => {
-                    cannot_be_judged.push(CallIssue {
-                        call: call_num,
-                        size: call_size,
-                        why,
-                    });
-                }
-                None => {}
-            }
-            call_num += 1;
-        }
-        Ok(())
-    }
-    .await;
-
-    let _ = orders.catch(CatchRequest { trap: None }).await;
-    loop_res?;
-
-    stop_ms.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let median_stop_ms = stop_ms.get(stop_ms.len() / 2).copied().unwrap_or(0.0);
-    let max_stop_ms = stop_ms.last().copied().unwrap_or(0.0);
-
-    let accepted = old_diff == 0
-        && different.is_empty()
-        && not_finished.is_empty()
-        && judged >= calls_wanted.min(100)
-        && (call_num == 0 || judged * 100 >= call_num * 95);
-
-    Ok(Verdict {
-        function: card.name.clone(),
-        version: version_name,
-        calls: call_num,
-        judged,
-        same,
-        different,
-        not_finished,
-        cannot_be_judged,
-        old_against_old_different: old_diff,
-        sizes,
-        accepted,
-        sha256,
-        scout: format!("{} ({})", scout.machine, scout.point),
-        when: utc_now_iso(),
-        median_stop_ms,
-        max_stop_ms,
-    })
-}
-
-/// Judge a candidate on a freshly created scout (either `--of POINT` or `--from MACHINE`).
-#[allow(clippy::too_many_arguments)]
-pub async fn judge_with_scout(
-    control: &Control,
-    card: &Card,
-    records: &[Record],
-    code_bin: Option<&Path>,
-    existing_record: Option<&Record>,
+    candidates: &[Candidate],
     calls: usize,
     skip: usize,
-    of_point: Option<&str>,
-    from_machine: Option<&str>,
-) -> anyhow::Result<Verdict> {
-    let machines = host::machines()?;
-    let ref_machine = machines
-        .keys()
-        .next()
-        .context("no running machines in held.json")?
-        .clone();
-    let place = crate::whereis::find(control, card, &ref_machine, records, None).await?;
+) -> anyhow::Result<Vec<Verdict>> {
+    let mut judging = Judging::new(card, place, records, candidates, calls)?;
+    each_stop(scout, place, skip, None, |state| {
+        if let Some(size) = judging.take(&state)? {
+            let mut source = ScoutSource { control, region: &scout.region.name, size: place.size };
+            judging.judge(state, size, &mut source)?;
+        }
+        Ok(judging.has_enough())
+    })
+    .await?;
+    Ok(judging.verdicts(&scout.described()))
+}
 
-    let scout = if let Some(m) = from_machine {
-        scout::make_from(m).await?
-    } else if let Some(p) = of_point {
-        scout::make(p).await?
-    } else {
-        let pt = scout::point_of(&ref_machine)?;
-        scout::make(&pt).await?
-    };
-    let _guard = scout::Guard(Some(scout.clone()));
+fn calls_dir(card: &Card) -> PathBuf {
+    PathBuf::from(host::CALLS).join(&card.name)
+}
 
-    judge_live(control, card, &place, records, &scout, code_bin, existing_record, calls, skip).await
+/// The same on the calls that `capture --keep` saved. Never the last word: `apply` takes only live verdicts.
+pub fn judge_saved(
+    card: &Card,
+    place: &Place,
+    records: &[Record],
+    candidates: &[Candidate],
+    calls: usize,
+) -> anyhow::Result<Vec<Verdict>> {
+    let dir = calls_dir(card);
+    let files = std::fs::read_dir(&dir).with_context(|| format!("no saved calls in {}", dir.display()))?;
+    let mut judging = Judging::new(card, place, records, candidates, calls)?;
+    for file in files {
+        let mut saved = CallFile::read(file?.path())?;
+        ensure!(saved.header.build_id == place.function.build_id, "the saved calls are of another build of {}", card.file);
+        if judging.has_enough() {
+            break;
+        }
+        let state = saved.header.state.clone();
+        if let Some(size) = judging.take(&state)? {
+            judging.judge(state, size, &mut saved)?;
+        }
+    }
+    Ok(judging.verdicts(SAVED))
+}
+
+/// What a verdict's `scout` says when its calls were saved ones.
+pub const SAVED: &str = "saved";
+
+/// Stops `scout` at `calls` calls and lets it go on. Gives the milliseconds each stop took. With `keep`, each call is
+/// run once and saved with all memory it touched.
+#[allow(clippy::too_many_arguments)]
+pub async fn capture(
+    control: &Control,
+    card: &Card,
+    place: &Place,
+    records: &[Record],
+    scout: &Scout,
+    calls: usize,
+    skip: usize,
+    pid: Option<u32>,
+    keep: bool,
+) -> anyhow::Result<Vec<f64>> {
+    let dir = calls_dir(card);
+    if keep {
+        host::make_state_dir()?;
+        std::fs::create_dir_all(&dir)?;
+    }
+    let returns = returns(card)?;
+    let mut stop_ms = Vec::with_capacity(calls);
+    if calls == 0 {
+        return Ok(stop_ms);
+    }
+    each_stop(scout, place, skip, pid, |state| {
+        let start = Instant::now();
+        let number = stop_ms.len();
+        if keep {
+            let mut source = ScoutSource { control, region: &scout.region.name, size: place.size };
+            let mut tape = Tape::new(&mut source);
+            // A new version needs these two, though the original may not touch the second.
+            tape.page(place.entry_page)?;
+            tape.page(place.free_page)?;
+            let old = Version { name: "old".into(), puts: undo(records, &card.name, &mut tape)? };
+            let call = Call { state, memory: place.size, number: number as u32 };
+            kinship_twin::judge_on_tape(&call, &mut tape, &old, &[], &kinship_twin::default_limits(), returns)?;
+            let header = CallHeader {
+                args: (0..card.arguments).map(|index| argument(&call.state, index)).collect::<anyhow::Result<_>>()?,
+                state: call.state,
+                memory: place.size,
+                function: card.name.clone(),
+                build_id: place.function.build_id.clone(),
+                number: number as u32,
+            };
+            write_call_file(dir.join(format!("{number}.call")), &header, &mut tape)?;
+        }
+        stop_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+        Ok(stop_ms.len() >= calls)
+    })
+    .await?;
+    Ok(stop_ms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn verdict(faster: Option<Faster>) -> Verdict {
+        Verdict {
+            function: "f".into(),
+            version: "new.bin".into(),
+            calls: 300,
+            judged: 300,
+            same: 300,
+            different: vec![],
+            not_finished: vec![],
+            cannot_be_judged: vec![],
+            old_against_old_different: 0,
+            sizes: BTreeMap::new(),
+            thin: vec![],
+            same_up_to: None,
+            nanoseconds: Nanoseconds::default(),
+            faster,
+            accepted: true,
+            sha256: String::new(),
+            scout: String::new(),
+            when: String::new(),
+            median_stop_ms: 0.0,
+            max_stop_ms: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_version_must_be_faster_somewhere_and_slower_nowhere_that_counts() {
+        let faster = |best, often: &[(u64, f64)]| {
+            let mut one = verdict(Some(Faster { best, worst: 0.5, at_sizes_with_5_percent: often.to_vec() }));
+            one.nanoseconds.old = vec![(5, 4.0), (16, 100.0)];
+            one.nanoseconds.new = often.iter().zip([(5, 4.0), (16, 100.0)]).map(|(now, old)| (old.0, old.1 / now.1)).collect();
+            one.gain()
+        };
+        assert!(faster(6.0, &[(5, 0.8), (16, 1.2)]).is_ok(), "one nanosecond is the door's");
+        assert!(faster(6.0, &[(5, 1.0), (16, 0.98)]).is_ok());
+        assert!(faster(6.0, &[(5, 1.0), (16, 0.9)]).is_err());
+        assert!(faster(1.05, &[(5, 1.05)]).is_err());
+        assert!(verdict(None).gain().is_err());
+    }
+
+    #[test]
+    fn a_rare_kind_is_timed_but_does_not_count_as_often() {
+        let times = BTreeMap::from([("0", vec![(0, 10.0, 20.0)]), ("16-255", vec![(16, 30.0, 10.0), (20, 30.0, 15.0), (30, 30.0, 5.0)])]);
+        let seen = BTreeMap::from([("0", 1), ("16-255", 99)]);
+        let (nanoseconds, faster) = speeds(times, &seen, 100);
+        let faster = faster.unwrap();
+        assert_eq!((faster.best, faster.worst), (3.0, 0.5));
+        assert_eq!(faster.at_sizes_with_5_percent, vec![(16, 3.0)]);
+        assert_eq!(nanoseconds.old, vec![(0, 10.0), (16, 30.0)]);
+    }
+
+    #[test]
+    fn a_difference_is_a_refusal_and_too_few_calls_are_neither_yes_nor_no() {
+        let mut one = verdict(None);
+        assert_eq!(one.exit_code(), output::EXIT_OK);
+        one.accepted = false;
+        assert_eq!(one.exit_code(), output::EXIT_CANNOT_JUDGE);
+        one.different.push(CallIssue { call: 3, size: Some(7), what: "the result".into(), why: String::new() });
+        assert_eq!(one.exit_code(), output::EXIT_FAIL);
+        one.old_against_old_different = 1;
+        assert_eq!(one.exit_code(), output::EXIT_CANNOT_JUDGE);
+    }
 }

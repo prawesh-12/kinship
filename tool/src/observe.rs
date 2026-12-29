@@ -1,22 +1,48 @@
 //! Family-wide profiler (`kinship top`) via periodic VMM `Sample` RPCs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use kinship_plan::door;
-use serde::Serialize;
+use kinship_plan::record::Record;
+use serde::{Serialize, Serializer};
 use virtax_host_module::Control;
 use virtax_vmm::SampleRequest;
 
-use crate::apply;
-use crate::atlas;
-use crate::host::{self, FILES_CACHE};
-use crate::library::Library;
-use crate::scout;
-use crate::vx;
+use crate::capture::is_door;
+use crate::host::{self, ATLAS_CACHE, FILES_CACHE};
+use crate::library::{Function, Library, is_library};
+use crate::scout::{self, Origin, Scout};
+use crate::{apply, atlas, cycle, status, vx};
+
+/// What can be done about a line of the table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Improve {
+    CanHaveADoor,
+    NoDoor(String),
+    Improved,
+    TooLarge,
+}
+
+impl std::fmt::Display for Improve {
+    fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CanHaveADoor => to.write_str("can_have_a_door"),
+            Self::NoDoor(why) => write!(to, "no_door:{why}"),
+            Self::Improved => to.write_str("improved"),
+            Self::TooLarge => to.write_str("too_large"),
+        }
+    }
+}
+
+impl Serialize for Improve {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_str(self)
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TopLine {
@@ -25,8 +51,14 @@ pub struct TopLine {
     pub build_id: String,
     pub function: Option<String>,
     pub offset: u64,
-    pub improve: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    pub improve: Improve,
     pub improved_by: Option<String>,
+    /// How many running relatives have the improvement, of how many.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub improved_in: Option<(usize, usize)>,
+    /// The page differs between relatives, and not by an improvement: the name may be wrong.
     pub suspect: bool,
 }
 
@@ -41,244 +73,307 @@ pub struct TopReport {
     pub not_known: f64,
 }
 
-fn load_cached_library(scout_machine: &str, file_path: &str) -> Option<Library> {
-    let bytes = vx::file(scout_machine, file_path).ok()?;
-    let lib = Library::parse(bytes).ok()?;
-    if !lib.build_id.is_empty() {
-        let _ = fs::create_dir_all(FILES_CACHE);
-        let cache = PathBuf::from(FILES_CACHE).join(&lib.build_id);
-        if !cache.exists() {
-            let _ = fs::write(&cache, &lib.bytes);
-        }
-    }
-    Some(lib)
+pub struct Asked<'a> {
+    pub seconds: u64,
+    /// How often each processor is asked in a second.
+    pub rate: u64,
+    /// A layer of the family; the family that is worked on when not said.
+    pub family: Option<&'a str>,
+    pub by_program: bool,
 }
 
-fn classify_function(
-    lib: &Library,
-    func: Option<&crate::library::Function>,
-    active_ids: &BTreeMap<String, String>,
-) -> (String, Option<String>) {
-    let Some(f) = func else {
-        return ("no_door:no name".into(), None);
-    };
-    if let Some(id) = active_ids.get(&f.name) {
-        return ("improved".into(), Some(id.clone()));
-    }
-    if f.size > 4096 {
-        return ("too_large".into(), None);
-    }
-    let Ok(seg) = lib.segment_bytes() else {
-        return ("no_door:segment read failed".into(), None);
-    };
-    let entry = (f.address - lib.code.address) as usize;
-    let end = lib.code.size as usize;
-    if let Some(free) = door::room(&seg, end, 64) {
-        let dummy = [0xc3u8; 64];
-        match door::redirect(&seg, entry, free, &dummy) {
-            Ok(_) => ("can_have_a_door".into(), None),
-            Err(why) => (format!("no_door:{why:?}"), None),
-        }
-    } else {
-        ("no_door:no room".into(), None)
-    }
-}
+/// Where processors were met: page, and the address in the program.
+type Counts = BTreeMap<(u64, u64), usize>;
 
-/// Sample all running relatives in a family and attribute time to library functions.
-pub async fn top(
-    _control: &Control,
-    seconds: u64,
-    rate_hz: u64,
-    family_filter: Option<&str>,
-) -> anyhow::Result<TopReport> {
-    let machines = host::machines()?;
-    let sockets = host::sockets().await?;
-
-    let ref_region = machines
-        .values()
-        .find(|r| {
-            family_filter.is_none_or(|f| r.under.iter().any(|l| l == f))
-        })
-        .context("no running machines found for sampling")?;
-    let parent = host::base_layer(ref_region)
-        .context("machine has no base shared layer")?
-        .to_string();
-    let ref_id = machines
-        .iter()
-        .find(|(_, r)| r.name == ref_region.name)
-        .map(|(id, _)| id.clone())
-        .unwrap_or_default();
-
-    let targets: Vec<(String, PathBuf)> = machines
-        .iter()
-        .filter(|(_, r)| r.under.iter().any(|l| l == &parent))
-        .filter_map(|(id, _)| Some((id.clone(), sockets.get(id)?.clone())))
-        .collect();
-
-    let period = Duration::from_micros(1_000_000 / rate_hz.max(1));
-    let deadline = Instant::now() + Duration::from_secs(seconds);
-
-    let mut counts: BTreeMap<(u64, u64), usize> = BTreeMap::new();
-    let mut kernel_idle = 0usize;
-    let mut total_answers = 0usize;
-
-    let mut clients: Vec<_> = targets
-        .iter()
-        .map(|(_, sock)| host::orders(sock))
-        .collect();
-
-    let mut ticker = tokio::time::interval(period);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-    while Instant::now() < deadline {
-        ticker.tick().await;
-        for client in &mut clients {
-            let Ok(resp) = client.sample(SampleRequest {}).await else {
-                continue;
-            };
-            for proc_s in resp.into_inner().places {
-                total_answers += 1;
-                if !proc_s.user {
-                    kernel_idle += 1;
-                    continue;
-                }
-                if let Some(page) = proc_s.page {
-                    *counts.entry((page, proc_s.address % 4096)).or_default() += 1;
-                } else {
-                    kernel_idle += 1;
-                }
+/// Asks one machine for `seconds`. Also gives how many answers there were, and how many not from a program.
+async fn sample(socket: PathBuf, seconds: u64, rate: u64) -> (Counts, usize, usize) {
+    let mut orders = host::orders(&socket);
+    let mut tick = tokio::time::interval(Duration::from_micros(1_000_000 / rate.clamp(1, 1000)));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let (mut counts, mut answers, mut kernel) = (Counts::new(), 0, 0);
+    let end = tokio::time::Instant::now() + Duration::from_secs(seconds);
+    while tokio::time::Instant::now() < end {
+        tick.tick().await;
+        let Ok(answer) = orders.sample(SampleRequest {}).await else { continue };
+        for at in answer.into_inner().places {
+            answers += 1;
+            match at.page.filter(|_| at.user) {
+                Some(page) => *counts.entry((page, at.address)).or_default() += 1,
+                None => kernel += 1,
             }
         }
     }
+    (counts, answers, kernel)
+}
 
-    let point = scout::point_of(&ref_id)?;
-    let atlas_lines = atlas::of_family(&parent, &point).await?;
-    let mut page_map: BTreeMap<u64, &atlas::Line> = BTreeMap::new();
-    for line in &atlas_lines {
-        page_map.entry(line.page).or_insert(line);
+/// The family's library files, each fetched once out of a scout.
+struct Files {
+    base: String,
+    machine: String,
+    /// Path to build id, as kept beside the atlas.
+    known: BTreeMap<String, String>,
+    scout: Option<Scout>,
+    open: BTreeMap<String, Option<Library>>,
+}
+
+impl Files {
+    fn index(base: &str) -> PathBuf {
+        PathBuf::from(ATLAS_CACHE).join(format!("{base}.files"))
     }
 
-    let active_records = apply::load_all_records().unwrap_or_default();
-    let mut active_ids: BTreeMap<String, String> = BTreeMap::new();
-    for r in active_records {
-        if r.share > 0 {
-            active_ids.insert(r.function.name, r.id);
+    fn new(base: &str, machine: &str) -> Self {
+        let known = fs::read(Self::index(base)).ok().and_then(|raw| serde_json::from_slice(&raw).ok());
+        Self {
+            base: base.into(),
+            machine: machine.into(),
+            known: known.unwrap_or_default(),
+            scout: None,
+            open: BTreeMap::new(),
         }
     }
 
-    // Aggregate counts by (file, function_name_or_offset).
-    let mut lib_cache: BTreeMap<String, Option<Library>> = BTreeMap::new();
-    let mut agg: BTreeMap<(String, Option<String>, u64), (usize, u64, String, String, Option<String>)> =
-        BTreeMap::new();
-    let mut not_known = 0usize;
-
-    let mut scout_opt: Option<scout::Scout> = None;
-    let mut scout_guard = scout::Guard(None);
-
-    for ((page, page_off), hit_count) in counts {
-        let Some(aline) = page_map.get(&page) else {
-            not_known += hit_count;
-            continue;
-        };
-        let file_off = aline.offset + page_off;
-
-        if !lib_cache.contains_key(&aline.file) {
-            if scout_opt.is_none()
-                && let Ok(s) = scout::make(&point).await
-            {
-                scout_opt = Some(s.clone());
-                scout_guard.0 = Some(s);
-            }
-            let lib = scout_opt
-                .as_ref()
-                .and_then(|s| load_cached_library(&s.machine, &aline.file));
-            lib_cache.insert(aline.file.clone(), lib);
-        }
-
-        let (func_name, build_id, improve, improved_by) =
-            if let Some(Some(lib)) = lib_cache.get(&aline.file) {
-                let func = lib.function_at_offset(file_off);
-                let (imp, by) = classify_function(lib, func, &active_ids);
-                (
-                    func.map(|f| f.name.clone()),
-                    lib.build_id.clone(),
-                    imp,
-                    by,
-                )
-            } else {
-                (None, String::new(), "no_door:unreadable".into(), None)
+    async fn get(&mut self, path: &str) -> anyhow::Result<Option<&Library>> {
+        if !self.open.contains_key(path) {
+            let library = match self.kept(path) {
+                Some(library) => Some(library),
+                None => self.fetch(path).await?,
             };
-
-        let bucket_off = if func_name.is_some() { 0 } else { file_off };
-        let key = (aline.file.clone(), func_name, bucket_off);
-        let entry = agg
-            .entry(key)
-            .or_insert((0, file_off, build_id, improve, improved_by));
-        entry.0 += hit_count;
+            self.open.insert(path.to_string(), library);
+        }
+        Ok(self.open.get(path).and_then(Option::as_ref))
     }
 
-    drop(scout_guard);
+    fn kept(&self, path: &str) -> Option<Library> {
+        Library::parse(fs::read(Path::new(FILES_CACHE).join(self.known.get(path)?)).ok()?).ok()
+    }
 
-    let denom = total_answers.max(1) as f64;
-    let mut lines: Vec<TopLine> = agg
-        .into_iter()
-        .map(|((file, function, _), (hits, offset, build_id, improve, improved_by))| TopLine {
-            share: hits as f64 / denom,
-            file,
-            build_id,
-            function,
-            offset,
-            improve,
-            improved_by,
-            suspect: false,
+    async fn fetch(&mut self, path: &str) -> anyhow::Result<Option<Library>> {
+        if self.scout.is_none() {
+            self.scout = Some(scout::get(Origin::FamilyOf(&self.machine)).await?);
+        }
+        let Some(scout) = &self.scout else { return Ok(None) };
+        // A file may be gone, or not be a library: then its functions have no names.
+        let Ok(library) = vx::file(&scout.machine, path).and_then(Library::parse) else { return Ok(None) };
+        if !library.build_id.is_empty() {
+            fs::create_dir_all(FILES_CACHE)?;
+            fs::write(Path::new(FILES_CACHE).join(&library.build_id), &library.bytes)?;
+            self.known.insert(path.into(), library.build_id.clone());
+            fs::write(Self::index(&self.base), serde_json::to_vec_pretty(&self.known)?)?;
+        }
+        Ok(Some(library))
+    }
+}
+
+fn door_for(library: &Library, function: &Function) -> Improve {
+    if function.size > 4096 {
+        return Improve::TooLarge;
+    }
+    let Ok(code) = library.segment_bytes() else { return Improve::NoDoor("its code cannot be read".into()) };
+    let Some(free) = door::room(&code, library.code.size as usize, 64) else { return Improve::NoDoor("NoRoom".into()) };
+    match door::redirect(&code, (function.address - library.code.address) as usize, free, &[0xc3; 64]) {
+        Ok(_) => Improve::CanHaveADoor,
+        Err(why) => Improve::NoDoor(format!("{why:?}")),
+    }
+}
+
+/// The record whose new code is at this place: time spent there is the improved function's.
+fn new_code_at(records: &[Record], page: u64, offset: u64) -> Option<&Record> {
+    records.iter().find(|one| {
+        one.edits.iter().filter(|edit| !is_door(edit)).any(|edit| {
+            let start = u64::from(edit.offset);
+            edit.page == page && (start..start + edit.new.len() as u64).contains(&offset)
         })
-        .collect();
-    lines.sort_by(|a, b| b.share.partial_cmp(&a.share).unwrap_or(std::cmp::Ordering::Equal));
-
-    Ok(TopReport {
-        machines: targets.len(),
-        seconds,
-        answers: total_answers,
-        parent,
-        lines,
-        kernel_or_idle: kernel_idle as f64 / denom,
-        not_known: not_known as f64 / denom,
     })
 }
 
-pub fn format(report: &TopReport, what_if: Option<f64>) -> String {
-    let mut out = vec![format!(
-        "kinship top   {} machines, {} s, {} answers   (parent {})",
-        report.machines,
-        report.seconds,
-        report.answers,
-        &report.parent[..report.parent.len().min(12)]
-    )];
-    out.push(format!("  {:>6}  {:<28} {:<16} {}", "share", "function", "library", "improve?"));
-    for l in report.lines.iter().take(15) {
-        let lib_short = std::path::Path::new(&l.file)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(&l.file);
-        let name = l
-            .function
-            .clone()
-            .unwrap_or_else(|| format!("+{:#x}", l.offset));
-        let mut status = if let Some(ref by) = l.improved_by {
-            format!("improved: {by}")
-        } else {
-            l.improve.clone()
-        };
-        if let Some(factor) = what_if
-            && factor > 1.0
-            && l.improve == "can_have_a_door"
-        {
-            let saved = l.share * (1.0 - 1.0 / factor) * 100.0;
-            status.push_str(&format!(" (saves {saved:.1}% at {factor:.1}x)"));
+/// Of the ten hottest pages, those that three relatives do not have alike, though no improvement changed them.
+fn suspects(control: &Control, regions: &[String], records: &[Record], hits: &BTreeMap<u64, usize>) -> BTreeSet<u64> {
+    let mut hottest: Vec<_> = hits.iter().map(|(page, count)| (*count, *page)).collect();
+    hottest.sort_unstable_by(|a, b| b.cmp(a));
+    let changed = |page: u64| records.iter().flat_map(|one| &one.edits).any(|edit| edit.page == page);
+    let differs = |page: u64| {
+        let mut seen = regions.iter().take(3).filter_map(|region| host::page(control, region, page).ok());
+        seen.next().is_some_and(|first| seen.any(|other| other != first))
+    };
+    hottest.into_iter().take(10).map(|(_, page)| page).filter(|page| !changed(*page) && differs(*page)).collect()
+}
+
+/// Sample all running relatives in a family and attribute time to library functions.
+pub async fn top(control: &Control, asked: &Asked<'_>) -> anyhow::Result<TopReport> {
+    let ids = match asked.family {
+        Some(layer) => scout::relatives(layer)?,
+        None => scout::family()?,
+    };
+    let machine = ids.first().context("no machine of this family runs here")?.clone();
+    let regions = host::machines()?;
+    let base = regions.get(&machine).and_then(host::base_layer).context("the machine is no fork")?.to_string();
+    // Before the sampling: making a scout would show in the samples.
+    let lines = atlas::of_family(&base, &machine).await?;
+
+    let sockets = host::sockets().await?;
+    let mut asking = tokio::task::JoinSet::new();
+    for id in &ids {
+        if let Some(socket) = sockets.get(id) {
+            asking.spawn(sample(socket.clone(), asked.seconds, asked.rate));
         }
-        out.push(format!("  {:>5.1}%  {:<28} {:<16} {}", l.share * 100.0, name, lib_short, status));
     }
-    out.push(format!("  {:>5.1}%  the machine's kernel, or idle", report.kernel_or_idle * 100.0));
-    out.push(format!("  {:>5.1}%  not known", report.not_known * 100.0));
+    let machines = asking.len();
+    let (mut counts, mut answers, mut kernel) = (Counts::new(), 0, 0);
+    while let Some(done) = asking.join_next().await {
+        let (more, asked, idle) = done?;
+        answers += asked;
+        kernel += idle;
+        for (at, count) in more {
+            *counts.entry(at).or_default() += count;
+        }
+    }
+    ensure!(answers > 0, "no processor answered: is our vmm running?");
+
+    let mut of_page: BTreeMap<u64, &atlas::Line> = BTreeMap::new();
+    let mut pids: BTreeMap<(u64, u64), u32> = BTreeMap::new();
+    for line in &lines {
+        of_page.entry(line.page).or_insert(line);
+        if let (Some(address), Some(pid)) = (line.address, line.pid) {
+            pids.entry((line.page, address)).or_insert(pid);
+        }
+    }
+    let programs = atlas::programs(&base);
+    let records = apply::load_all_records()?;
+    let mut hits: BTreeMap<u64, usize> = BTreeMap::new();
+    for ((page, _), count) in &counts {
+        *hits.entry(*page).or_default() += count;
+    }
+    let names: Vec<String> = ids.iter().filter_map(|id| Some(regions.get(id)?.name.clone())).collect();
+    let suspects = suspects(control, &names, &records, &hits);
+
+    let mut files = Files::new(&base, &machine);
+    let mut found: BTreeMap<(String, Option<String>, u64, Option<String>), (usize, TopLine)> = BTreeMap::new();
+    let mut not_known = 0;
+    for ((page, address), count) in counts {
+        let Some(line) = of_page.get(&page) else {
+            not_known += count;
+            continue;
+        };
+        let offset = line.offset + address % 4096;
+        let library = files.get(&line.file).await?;
+        let new_code = new_code_at(&records, page, address % 4096);
+        let function = library.and_then(|library| match new_code {
+            Some(record) => library.function(&record.function.name).ok(),
+            None => library.function_at_offset(offset),
+        });
+        let name = function.map(|function| function.name.clone());
+        let open = records
+            .iter()
+            .filter(|one| one.share > 0 && Some(&one.function.name) == name.as_ref() && is_library(&one.function.file, &line.file))
+            .max_by_key(|one| one.order);
+        let program = pids.get(&(page, address & !4095)).and_then(|pid| programs.get(pid)).cloned();
+        let program = program.filter(|_| asked.by_program);
+        let offset = match (library, function) {
+            (Some(library), Some(function)) => library.file_offset(function.address),
+            _ => offset,
+        };
+        let entry = found.entry((line.file.clone(), name.clone(), offset, program.clone())).or_insert_with(|| {
+            let improve = match (library, function) {
+                _ if open.is_some() => Improve::Improved,
+                (Some(library), Some(function)) => door_for(library, function),
+                _ => Improve::NoDoor("no name".into()),
+            };
+            let line = TopLine {
+                share: 0.0,
+                file: line.file.clone(),
+                build_id: library.map(|library| library.build_id.clone()).unwrap_or_default(),
+                function: name,
+                offset,
+                program,
+                improve,
+                improved_by: open.map(|record| record.id.clone()),
+                improved_in: None,
+                suspect: false,
+            };
+            (0, line)
+        });
+        entry.0 += count;
+        entry.1.suspect |= suspects.contains(&page);
+    }
+
+    let share = |count: usize| count as f64 / answers as f64;
+    let mut lines: Vec<TopLine> = found.into_values().map(|(count, line)| TopLine { share: share(count), ..line }).collect();
+    lines.sort_by(|a, b| b.share.total_cmp(&a.share));
+    for line in &mut lines {
+        if let Some(id) = &line.improved_by {
+            let found = status::inspect(control, &records, Some(id))?;
+            line.improved_in = found.first().map(|one| (one.counts.has_it, one.running));
+        }
+    }
+    Ok(TopReport {
+        machines,
+        seconds: asked.seconds,
+        answers,
+        parent: base,
+        lines,
+        kernel_or_idle: share(kernel),
+        not_known: share(not_known),
+    })
+}
+
+/// Lines that the table shows.
+const SHOWN: usize = 15;
+
+pub fn format(report: &TopReport, what_if: Option<f64>) -> String {
+    let mut out = vec![
+        format!("kinship top   {} machines, {} s, {} answers", report.machines, report.seconds, report.answers),
+        format!("  {:>2} {:>6}  {:<28} {:<20} {}", "N", "share", "function", "library", "improve?"),
+    ];
+    for (number, line) in report.lines.iter().take(SHOWN).enumerate() {
+        let library = Path::new(&line.file).file_name().map_or_else(|| line.file.clone().into(), |name| name.to_string_lossy());
+        let mut name = line.function.clone().unwrap_or_else(|| format!("+{:#x}", line.offset));
+        if line.suspect {
+            name.push_str(" ?");
+        }
+        let mut text = match (&line.improve, &line.improved_by, line.improved_in) {
+            (Improve::Improved, Some(id), Some((has, all))) => format!("improved: {id}, {has} of {all}"),
+            (Improve::CanHaveADoor, ..) => "can have a door".into(),
+            (Improve::TooLarge, ..) => "too large for our method".into(),
+            (Improve::NoDoor(why), ..) => format!("no door: {why}"),
+            (Improve::Improved, ..) => "improved".into(),
+        };
+        if let Some(times) = what_if.filter(|times| *times > 1.0 && line.improve == Improve::CanHaveADoor) {
+            text += &format!("   {times} times as fast frees {:.1}%", line.share * (1.0 - 1.0 / times) * 100.0);
+        }
+        if let Some(program) = &line.program {
+            text += &format!("   in {program}");
+        }
+        out.push(format!("  {:>2} {:>5.1}%  {name:<28} {library:<20} {text}", number + 1, line.share * 100.0));
+    }
+    let rest: f64 = report.lines.iter().skip(SHOWN).map(|line| line.share).sum();
+    for (share, what) in [
+        (rest, "in smaller places"),
+        (report.kernel_or_idle, "the machine's kernel, or idle"),
+        (report.not_known, "not known"),
+    ] {
+        out.push(format!("     {:>5.1}%  {what}", share * 100.0));
+    }
     out.join("\n")
+}
+
+/// Writes the beginning of a card for a line of the table. A compiled library does not say what types a function
+/// takes, so a person fills in the rest.
+pub fn begin_card(line: &TopLine) -> anyhow::Result<PathBuf> {
+    let name = line.function.as_deref().context("this line has no function name: it cannot have a card")?;
+    // libz.so.1.3.1 is libz.so.1 to those that link to it: the first number is the interface's.
+    let file = match line.file.split_once(".so.") {
+        Some((stem, version)) => format!("{stem}.so.{}", version.split('.').next().unwrap_or(version)),
+        None => line.file.clone(),
+    };
+    let library = Path::new(&file).file_name().context("the line has no file")?;
+    let dir = cycle::functions().join(library).join(name);
+    let path = dir.join("card.json");
+    ensure!(!path.exists(), "{} is there already", path.display());
+    fs::create_dir_all(&dir)?;
+    let card = serde_json::json!({
+        "file": file, "name": name, "signature": "?", "arguments": "?", "size_argument": "?", "returns": "?",
+        "repeatable": "?", "about": "?",
+    });
+    fs::write(&path, serde_json::to_vec_pretty(&card)?)?;
+    Ok(path)
 }

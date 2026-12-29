@@ -45,6 +45,30 @@ pub fn inside(machine: &str, words: &[&str]) -> anyhow::Result<Vec<u8>> {
     bytes(&args)
 }
 
+/// Like [`inside`], for a machine that may not answer: gives up after `seconds`.
+pub fn inside_within(machine: &str, seconds: u32, words: &[&str]) -> anyhow::Result<Vec<u8>> {
+    let done = Command::new("timeout")
+        .arg(seconds.to_string())
+        .args(["vx", "machine", "exec", machine, "--"])
+        .args(words)
+        .stdin(Stdio::null())
+        .output()
+        .context("timeout failed to start")?;
+    match done.status.code() {
+        Some(0) => Ok(done.stdout),
+        Some(124) => bail!("no answer within {seconds} s"),
+        _ => bail!("{}: {}", done.status, String::from_utf8_lossy(&done.stderr).trim()),
+    }
+}
+
+/// What `vx <words>` lists: its answer is an object with the list under `key`.
+pub fn list(words: &[&str], key: &str) -> anyhow::Result<Vec<Value>> {
+    match json(words)?.get_mut(key).map(Value::take) {
+        Some(Value::Array(found)) => Ok(found),
+        _ => bail!("vx {} gave no list of {key}", words.join(" ")),
+    }
+}
+
 /// Read a file from inside a running virtax machine (`vx machine fs read ID PATH`).
 pub fn file(machine: &str, path: &str) -> anyhow::Result<Vec<u8>> {
     bytes(&["machine", "fs", "read", machine, path])

@@ -1,268 +1,269 @@
-//! Proposer loop: task -> external command -> static gate -> two-stage live judge.
+//! Proposer loop: task -> external command -> static gate -> two-stage live judge -> is it faster?
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use kinship_plan::door;
 use virtax_host_module::Control;
 
 use crate::apply;
-use crate::capture;
+use crate::capture::{self, Candidate, LOOP_ROOM, Verdict};
 use crate::gate;
 use crate::host::{self, TRIES};
 use crate::library::Card;
-use crate::scout;
-use crate::whereis;
+use crate::output::CannotJudge;
+use crate::scout::{self, Origin, Scout};
+use crate::vx;
+use crate::whereis::{self, Place};
 
 const TASK_TEMPLATE: &str = include_str!("task.txt");
+/// Calls that every version is tried on first: most wrong ones fail here already.
+const FIRST_CALLS: usize = 40;
+/// Earlier tries that the task text tells of.
+const TOLD: usize = 4;
 
-fn extract_c_code(response: &str) -> String {
-    let mut in_block = false;
-    let mut block = Vec::new();
-    for line in response.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("```") {
-            if in_block {
-                return block.join("\n") + "\n";
-            }
-            in_block = true;
-            continue;
-        }
-        if in_block {
-            block.push(line);
-        }
+pub struct Asked<'a> {
+    pub command: &'a str,
+    /// Who the record names as the author; the command itself when not said.
+    pub author: Option<&'a str>,
+    pub tries: usize,
+    pub calls: usize,
+    /// Go on after the first accepted version, and take the fastest.
+    pub best: bool,
+}
+
+/// The first block between lines of three backticks, else all of it.
+fn code_in(answer: &str) -> String {
+    let mut lines = answer.lines().skip_while(|line| !line.trim_start().starts_with("```"));
+    if lines.next().is_none() {
+        return answer.to_string();
     }
-    response.to_string()
+    lines.take_while(|line| !line.trim_start().starts_with("```")).map(|line| format!("{line}\n")).collect()
 }
 
-fn read_guest_cpu_flags(scout: &scout::Scout) -> Option<BTreeSet<String>> {
-    let out = crate::vx::inside(&scout.machine, &["grep", "-m1", "^flags", "/proc/cpuinfo"]).ok()?;
-    let text = String::from_utf8_lossy(&out);
-    let flags_str = text.split(':').nth(1)?;
-    Some(
-        flags_str
-            .split_whitespace()
-            .map(String::from)
-            .collect(),
-    )
+/// What the family's processors can do, as the machines' Linux says it.
+fn cpu_flags(scout: &Scout) -> anyhow::Result<BTreeSet<String>> {
+    let answer = vx::inside(&scout.machine, &["grep", "-m1", "^flags", "/proc/cpuinfo"])?;
+    let answer = String::from_utf8_lossy(&answer);
+    let (_, flags) = answer.split_once(':').context("the scout's /proc/cpuinfo has no flags")?;
+    Ok(flags.split_whitespace().map(String::from).collect())
 }
 
-fn format_sizes(sizes: &std::collections::BTreeMap<String, usize>) -> String {
-    let total: usize = sizes.values().sum();
-    if total == 0 {
-        return "(no size distribution recorded)".into();
-    }
-    sizes
-        .iter()
-        .map(|(bucket, count)| {
-            let pct = (*count as f64 / total as f64) * 100.0;
-            format!("  {bucket:10s}: {count:4} calls ({pct:.1}%)")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+fn sizes(seen: &BTreeMap<String, usize>) -> String {
+    let all = seen.values().sum::<usize>().max(1) as f64;
+    let mut kinds: Vec<_> = seen.iter().collect();
+    kinds.sort_by_key(|(kind, _)| kind.split('-').next().and_then(|from| from.parse::<u64>().ok()));
+    let line = |(kind, count): (&String, &usize)| format!("  {kind:<10} {:.0}%", *count as f64 / all * 100.0);
+    kinds.into_iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
-fn ask_proposer(command: &str, task: &str) -> anyhow::Result<String> {
-    let mut child = Command::new("sh")
-        .args(["-c", command])
+fn ask(command: &str, task: &str) -> anyhow::Result<String> {
+    let mut child = Command::new("timeout")
+        .args(["600", "sh", "-c", command])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| format!("spawning proposer command: {command}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(task.as_bytes())?;
-    }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
-    loop {
-        if let Some(_status) = child.try_wait()? {
-            let out = child.wait_with_output()?;
-            if !out.status.success() {
-                bail!(
-                    "proposer failed ({}): {}",
-                    out.status,
-                    String::from_utf8_lossy(&out.stderr).trim()
-                );
-            }
-            return Ok(extract_c_code(&String::from_utf8_lossy(&out.stdout)));
-        }
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("proposer command timed out after 600s");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        .context("the proposer does not start")?;
+    let mut stdin = child.stdin.take().context("the proposer has no standard input")?;
+    let task = task.to_string();
+    // A proposer that does not read its task, such as `cat mine.c`, is fine.
+    let writing = std::thread::spawn(move || stdin.write_all(task.as_bytes()));
+    let done = child.wait_with_output()?;
+    let _ = writing.join();
+    match done.status.code() {
+        Some(0) => Ok(code_in(&String::from_utf8_lossy(&done.stdout))),
+        Some(124) => bail!("the proposer gave no answer within 10 minutes"),
+        _ => bail!("the proposer failed ({}): {}", done.status, String::from_utf8_lossy(&done.stderr).trim()),
     }
 }
 
-/// Run the full propose loop for `card`. Returns the accepted try directory, if any.
+/// Why a try was refused, for the next task text: sizes and the kind of difference, never an address, a register's
+/// value or memory.
+fn refusal(verdict: &Verdict) -> String {
+    let wrong = verdict.different.len() + verdict.not_finished.len();
+    let mut text = format!("behaved differently on {wrong} of {} real calls.", verdict.judged);
+    if let Some(issue) = verdict.smallest_issue() {
+        if let Some(size) = issue.size {
+            text += &format!(" The smallest: size {size}.");
+        }
+        text += &format!(" What was wrong: {}.", issue.what);
+    }
+    if let Some(size) = verdict.same_up_to {
+        text += &format!(" Sizes up to {size} were all right.");
+    }
+    text
+}
+
+/// The number of the last try there is for this function: no try is ever written over.
+fn last_try(dir: &Path) -> usize {
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok()).max().unwrap_or(0)
+}
+
+struct Loop<'a> {
+    control: &'a Control,
+    card: &'a Card,
+    place: Place,
+    records: Vec<kinship_plan::record::Record>,
+    scout: Scout,
+    flags: BTreeSet<String>,
+    room: usize,
+}
+
+enum Tried {
+    /// How many times faster it is at best.
+    Accepted(f64),
+    Refused(String),
+}
+
+impl Loop<'_> {
+    async fn judge(&self, new: &Path, calls: usize) -> anyhow::Result<Verdict> {
+        let candidates = [Candidate::new(&self.place, new)?];
+        let verdicts = capture::judge(
+            self.control, self.card, &self.place, &self.records, &self.scout, &candidates, calls, 0,
+        );
+        verdicts.await?.into_iter().next().context("no verdict")
+    }
+
+    /// Gate, a few calls, all calls, speed. Every file of the try is in `dir`.
+    async fn attempt(&self, dir: &Path, calls: usize) -> anyhow::Result<Tried> {
+        let gate = gate::check(&dir.join("new.c"), dir, self.room, Some(&self.flags))?;
+        if !gate.passed {
+            return Ok(Tried::Refused(format!("was refused by the gate: {}.", gate.reasons.join("; "))));
+        }
+        let new = dir.join("new.bin");
+        let mut verdict = self.judge(&new, FIRST_CALLS.min(calls)).await?;
+        if !verdict.is_refused() {
+            verdict = self.judge(&new, calls).await?;
+        }
+        fs::write(dir.join("verdict.json"), serde_json::to_vec_pretty(&verdict)?)?;
+        eprintln!("  {} bytes   {}", gate.bytes, verdict.text());
+        if verdict.old_against_old_different > 0 {
+            return Err(CannotJudge(format!("two runs of the original {} differ", self.card.name)).into());
+        }
+        if verdict.is_refused() {
+            return Ok(Tried::Refused(refusal(&verdict)));
+        }
+        if !verdict.accepted {
+            let told = format!("only {} of {} calls could be judged", verdict.judged, verdict.calls);
+            return Err(CannotJudge(told).into());
+        }
+        Ok(match verdict.gain() {
+            Ok(()) => Tried::Accepted(verdict.faster.map_or(1.0, |faster| faster.best)),
+            Err(why) => Tried::Refused(format!("behaved the same, but {why}.")),
+        })
+    }
+}
+
+/// Asks for versions of the card's function until one is accepted. Gives its folder, or none.
 pub async fn propose(
     control: &Control,
     card: &Card,
     card_path: &Path,
-    command: &str,
-    tries: usize,
-    calls: usize,
-    best: bool,
+    asked: &Asked<'_>,
 ) -> anyhow::Result<Option<PathBuf>> {
     let records = apply::load_all_records()?;
-    let machines = host::machines()?;
-    let ref_machine = machines
-        .keys()
-        .next()
-        .context("no running machines in held.json")?
-        .clone();
+    let place = whereis::find(control, card, &records, whereis::newest_open(&records, &card.name), None).await?;
+    let free = door::room(&place.code, place.end, 1).context("the library's last page has no free place left")?;
+    let room = (4096 - free % 4096).saturating_sub(LOOP_ROOM);
 
-    let place = whereis::find(control, card, &ref_machine, &records, None).await?;
-    let total_room = door::room(&place.code, place.end, 1)
-        .map(|free| 4096 - (free % 4096))
-        .unwrap_or(1900)
-        .saturating_sub(26); // leave room for timing loop stub
+    let scout = scout::get(Origin::FamilyOf(&place.machine)).await?;
+    let flags = cpu_flags(&scout)?;
+    let trying = Loop { control, card, place, records, scout, flags, room };
 
-    let point = scout::point_of(&ref_machine)?;
-    let scout = scout::make(&point).await?;
-    let _guard = scout::Guard(Some(scout.clone()));
-
-    let cpu_flags = read_guest_cpu_flags(&scout);
-    let features = cpu_flags
-        .as_ref()
-        .map(|set| {
-            ["pni", "ssse3", "sse4_1", "sse4_2", "popcnt", "pclmulqdq", "aes", "avx", "avx2", "fma", "bmi1", "bmi2"]
-                .iter()
-                .filter(|f| set.contains(**f))
-                .copied()
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_else(|| "ssse3, pclmulqdq".into());
-
-    // Baseline old-vs-old check (60 calls) to confirm determinism and gather size distribution.
-    let baseline = capture::judge_live(control, card, &place, &records, &scout, None, None, 60, 0).await?;
-    if baseline.old_against_old_different > 0 {
-        bail!("cannot propose for {}: old against old differed on baseline", card.name);
+    let old = capture::judge(control, card, &trying.place, &trying.records, &trying.scout, &[], 60, 0).await?;
+    let old = old.into_iter().next().context("no verdict")?;
+    if old.old_against_old_different > 0 || old.judged * 100 < old.calls * 95 {
+        let told = format!("old against old: {} of {} calls judged, {} differ", old.judged, old.calls, old.old_against_old_different);
+        return Err(CannotJudge(told).into());
     }
 
-    let old_source = card_path
-        .parent()
-        .map(|d| d.join("old.c"))
-        .filter(|p| p.is_file())
-        .and_then(|p| fs::read_to_string(p).ok())
-        .unwrap_or_else(|| "// (old.c not provided)".into());
-
-    let sizes_text = format_sizes(&baseline.sizes);
+    let old_source = card_path.with_file_name("old.c");
+    let old_source = fs::read_to_string(&old_source)
+        .with_context(|| format!("the proposer needs the original's source in {}", old_source.display()))?;
+    let features = gate::known_features().filter(|flag| trying.flags.contains(*flag)).collect::<Vec<_>>().join(", ");
+    host::make_state_dir()?;
+    let all = PathBuf::from(TRIES).join(&card.name);
+    let first = last_try(&all) + 1;
     let mut earlier: Vec<String> = Vec::new();
-    let mut accepted_dir: Option<PathBuf> = None;
+    let mut accepted: Option<(f64, PathBuf)> = None;
 
-    for try_num in 1..=tries {
-        let dir = PathBuf::from(TRIES).join(&card.name).join(try_num.to_string());
+    for number in first..first + asked.tries {
+        let dir = all.join(number.to_string());
         fs::create_dir_all(&dir)?;
-
-        let earlier_text = if earlier.is_empty() {
-            String::new()
-        } else {
-            earlier
-                .iter()
-                .rev()
-                .take(4)
-                .rev()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        };
-
         let task = TASK_TEMPLATE
             .replace("{file}", &card.file)
             .replace("{name}", &card.name)
             .replace("{about}", &card.about)
             .replace("{signature}", &card.signature)
             .replace("{old_source}", &old_source)
-            .replace("{room}", &total_room.to_string())
+            .replace("{room}", &room.to_string())
             .replace("{features}", &features)
-            .replace("{sizes}", &sizes_text)
-            .replace("{earlier}", &earlier_text);
+            .replace("{sizes}", &sizes(&old.sizes))
+            .replace("{earlier}", &earlier[earlier.len().saturating_sub(TOLD)..].join("\n"));
         fs::write(dir.join("task.txt"), &task)?;
 
-        let code = ask_proposer(command, &task)?;
-        let new_c = dir.join("new.c");
-        fs::write(&new_c, &code)?;
-
-        let gate_report = gate::check(&new_c, &dir, total_room, cpu_flags.as_ref())?;
-        if !gate_report.passed {
-            let reason = format!(
-                "Try {try_num} was refused by the gate: {}",
-                gate_report.reasons.join("; ")
-            );
-            fs::write(dir.join("reason.txt"), format!("{reason}\n"))?;
-            eprintln!("try {try_num}   gate REFUSED: {}", gate_report.reasons.join("; "));
-            earlier.push(format!("{reason}\nIts code:\n{code}"));
-            continue;
-        }
-
-        let new_bin = dir.join("new.bin");
-        // Stage 1: fast 40-call filter.
-        let fast = capture::judge_live(control, card, &place, &records, &scout, Some(&new_bin), None, 40.min(calls), 0).await?;
-        if !fast.different.is_empty() || !fast.not_finished.is_empty() {
-            let total_bad = fast.different.len() + fast.not_finished.len();
-            let first = fast
-                .different
-                .first()
-                .or_else(|| fast.not_finished.first());
-            let detail = first
-                .map(|f| format!("smallest/first size {:?}: {}", f.size, f.why))
-                .unwrap_or_default();
-            let reason = format!(
-                "Try {try_num} behaved differently on {total_bad} of {} real calls. {detail}",
-                fast.calls
-            );
-            fs::write(dir.join("verdict.json"), serde_json::to_vec_pretty(&fast)?)?;
-            fs::write(dir.join("reason.txt"), format!("{reason}\n"))?;
-            eprintln!(
-                "try {try_num}   {} bytes   gate ok   REFUSED after {} calls: {total_bad} differ",
-                gate_report.bytes, fast.calls
-            );
-            earlier.push(format!("{reason}\nIts code:\n{code}"));
-            continue;
-        }
-
-        // Stage 2: full verification.
-        let full = capture::judge_live(control, card, &place, &records, &scout, Some(&new_bin), None, calls, 40).await?;
-        fs::write(dir.join("verdict.json"), serde_json::to_vec_pretty(&full)?)?;
-        if full.accepted {
-            let author = command.split_whitespace().next().unwrap_or("proposer");
-            let _ = fs::write(dir.join("author.txt"), format!("{author}\n"));
-            eprintln!(
-                "try {try_num}   {} bytes   gate ok   {} of {} the same   ACCEPTED",
-                gate_report.bytes, full.same, full.judged
-            );
-            accepted_dir = Some(dir);
-            if !best {
-                break;
+        eprintln!("try {number}");
+        let code = match ask(asked.command, &task) {
+            Ok(code) => code,
+            Err(why) => {
+                fs::write(dir.join("reason.txt"), format!("{why:#}\n"))?;
+                eprintln!("  {why:#}");
+                continue;
             }
-        } else {
-            let total_bad = full.different.len() + full.not_finished.len();
-            let first = full
-                .different
-                .first()
-                .or_else(|| full.not_finished.first());
-            let detail = first
-                .map(|f| format!("first size {:?}: {}", f.size, f.why))
-                .unwrap_or_default();
-            let reason = format!(
-                "Try {try_num} failed full check ({total_bad} of {} calls). {detail}",
-                full.calls
-            );
-            fs::write(dir.join("reason.txt"), format!("{reason}\n"))?;
-            eprintln!(
-                "try {try_num}   {} bytes   gate ok   REFUSED after {} calls: {total_bad} differ",
-                gate_report.bytes, full.calls
-            );
-            earlier.push(format!("{reason}\nIts code:\n{code}"));
+        };
+        fs::write(dir.join("new.c"), &code)?;
+        fs::write(dir.join("author.txt"), format!("{}\n", asked.author.unwrap_or(asked.command)))?;
+        match trying.attempt(&dir, asked.calls).await? {
+            Tried::Accepted(times) => {
+                fs::write(dir.join("reason.txt"), format!("accepted: at best {times:.2} times the speed\n"))?;
+                eprintln!("  ACCEPTED");
+                earlier.push(format!("Try {number} was right, and at best {times:.2} times as fast.\nIts code:\n{code}"));
+                if accepted.as_ref().is_none_or(|(best, _)| times > *best) {
+                    accepted = Some((times, dir));
+                }
+                if !asked.best {
+                    break;
+                }
+            }
+            Tried::Refused(why) => {
+                fs::write(dir.join("reason.txt"), format!("{why}\n"))?;
+                eprintln!("  REFUSED: it {why}");
+                earlier.push(format!("Try {number} {why}\nIts code:\n{code}"));
+            }
         }
     }
+    ensure!(asked.tries > 0, "--tries must be at least 1");
+    Ok(accepted.map(|(_, dir)| dir))
+}
 
-    Ok(accepted_dir)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_block_of_an_answer_is_its_code() {
+        assert_eq!(code_in("Here:\n```c\nint a;\nint b;\n```\nand\n```\nint c;\n```\n"), "int a;\nint b;\n");
+        assert_eq!(code_in("int a;\n"), "int a;\n");
+    }
+
+    #[test]
+    fn a_proposer_may_leave_its_task_unread() {
+        let long = "x".repeat(1 << 20);
+        assert_eq!(ask("echo 'int a;'", &long).unwrap(), "int a;\n");
+        assert!(ask("exit 3", &long).is_err());
+    }
+
+    #[test]
+    fn sizes_are_told_from_small_to_large() {
+        let seen = BTreeMap::from([("0".into(), 1), ("16-255".into(), 2), ("1-15".into(), 1), ("65536-".into(), 0)]);
+        let told = sizes(&seen);
+        let at = |kind: &str| told.find(&format!("  {kind} ")).unwrap();
+        assert!(at("0") < at("1-15") && at("1-15") < at("16-255") && at("16-255") < at("65536-"), "{told}");
+    }
 }

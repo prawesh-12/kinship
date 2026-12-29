@@ -6,6 +6,7 @@ pub mod capture;
 pub mod cycle;
 pub mod edits;
 pub mod gate;
+pub mod health;
 pub mod host;
 pub mod layers;
 pub mod library;

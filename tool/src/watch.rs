@@ -1,176 +1,150 @@
-//! Continuous post-rollout re-judging (`kinship watch`).
-//! Withdraws any active improvement immediately if a fresh call differs.
+//! Judging goes on after 100% (`kinship watch`): an improvement is withdrawn at the first call that differs.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::time::Duration;
 
+use anyhow::Context;
+use kinship_plan::record::Record;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use virtax_host_module::Control;
 
 use crate::apply;
-use crate::capture;
+use crate::capture::{self, Candidate, Verdict};
 use crate::host::{self, WATCH_STATE};
 use crate::library::Card;
 use crate::output;
+use crate::scout::{self, Scout};
+use crate::whereis;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct WatchEntry {
+#[serde(default)]
+pub struct Watched {
     pub last: String,
     pub rounds: u64,
     pub calls: u64,
+    /// Rounds in a row that could not say anything.
+    pub unjudged: u32,
+    /// The relative the last scout was made from.
+    pub from: Option<String>,
 }
 
-fn load_watch_state() -> BTreeMap<String, WatchEntry> {
-    fs::read_to_string(WATCH_STATE)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+fn load() -> BTreeMap<String, Watched> {
+    fs::read(WATCH_STATE).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default()
 }
 
-fn save_watch_state(state: &BTreeMap<String, WatchEntry>) {
-    let _ = fs::create_dir_all(host::STATE_DIR);
-    if let Ok(bytes) = serde_json::to_vec_pretty(state) {
-        let _ = fs::write(WATCH_STATE, bytes);
-    }
+fn save(state: &BTreeMap<String, Watched>) -> anyhow::Result<()> {
+    host::make_state_dir()?;
+    let made = format!("{WATCH_STATE}.new");
+    fs::write(&made, serde_json::to_vec_pretty(state)?)?;
+    fs::rename(made, WATCH_STATE).with_context(|| format!("writing {WATCH_STATE}"))
 }
 
-fn now_secs() -> String {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        .to_string()
-}
-
-/// Run one watch round over all active improvements (or those listed in `ids`).
-/// Returns exit code: 0 (all ok), 1 (at least one withdrawn), 3 (could not judge).
-pub async fn watch_once(
-    control: &Control,
-    ids: &[String],
-    calls: usize,
-) -> anyhow::Result<i32> {
+/// One round: every improvement that is given out, or those named, on a new scout of each family.
+/// 0: all were the same. 1: one was withdrawn. 3: one could not be judged.
+pub async fn once(control: &Control, ids: &[String], calls: usize, json: bool) -> anyhow::Result<i32> {
     let records = apply::load_all_records()?;
-    let active: Vec<_> = records
-        .iter()
-        .filter(|r| r.share > 0)
-        .filter(|r| ids.is_empty() || ids.iter().any(|i| i == &r.id))
-        .collect();
+    let mut by_parent: BTreeMap<&str, Vec<&Record>> = BTreeMap::new();
+    for record in records.iter().filter(|one| one.share > 0 && (ids.is_empty() || ids.contains(&one.id))) {
+        by_parent.entry(&record.parent).or_default().push(record);
+    }
+    let mut state = load();
+    let mut codes = Vec::new();
+    for (parent, open) in by_parent {
+        let last = open.iter().find_map(|one| state.get(&one.id)?.from.clone());
+        let scout = scout::fresh(parent, last.as_deref()).await;
+        for record in open {
+            let watched = state.entry(record.id.clone()).or_default();
+            let judged = match &scout {
+                Ok((scout, from, skip)) => {
+                    watched.from.clone_from(from);
+                    judge(control, &records, record, scout, calls, *skip).await
+                }
+                Err(why) => Err(anyhow::anyhow!("no scout: {why:#}")),
+            };
+            codes.push(settle(control, record, watched, judged, json).await?);
+        }
+        save(&state)?;
+    }
+    Ok([output::EXIT_FAIL, output::EXIT_CANNOT_JUDGE].into_iter().find(|code| codes.contains(code)).unwrap_or(0))
+}
 
-    if active.is_empty() {
+async fn judge(
+    control: &Control,
+    records: &[Record],
+    record: &Record,
+    scout: &Scout,
+    calls: usize,
+    skip: usize,
+) -> anyhow::Result<Verdict> {
+    let card = Card::load(&apply::improvement_dir(&record.id).join("card.json"))?;
+    let place = whereis::find(control, &card, records, Some(&record.id), None).await?;
+    let shipped = [Candidate::shipped(record)];
+    let verdicts = capture::judge(control, &card, &place, records, scout, &shipped, calls, skip).await?;
+    verdicts.into_iter().next().context("no verdict")
+}
+
+/// Acts on what one judgement came to, and writes it down.
+async fn settle(
+    control: &Control,
+    record: &Record,
+    watched: &mut Watched,
+    judged: anyhow::Result<Verdict>,
+    json: bool,
+) -> anyhow::Result<i32> {
+    let id = &record.id;
+    let told = |line: serde_json::Value| if json { println!("{line}") } else { eprintln!("{line}") };
+    let calls = judged.as_ref().map_or(0, |verdict| verdict.judged);
+    let refused = judged.as_ref().ok().filter(|verdict| verdict.is_refused() && verdict.old_against_old_different == 0);
+    if let Some(verdict) = refused {
+        let why = format!("differs in {}", verdict.smallest_issue().map(|issue| issue.text()).unwrap_or_default());
+        match apply::withdraw(control, id).await {
+            Ok(_) => told(apply::log(id, "watch", "withdrawn", json!({ "why": why }))?),
+            // Tried again at the next round if the share is not 0 yet.
+            Err(failed) => {
+                told(apply::log(id, "watch", "stopped", json!({ "why": why, "withdraw": format!("{failed:#}") }))?);
+            }
+        }
+        return Ok(output::EXIT_FAIL);
+    }
+    if judged.as_ref().is_ok_and(|verdict| verdict.accepted) {
+        watched.last = output::now();
+        watched.rounds += 1;
+        watched.calls += calls as u64;
+        watched.unjudged = 0;
+        told(apply::log(id, "watch", "judged", json!({ "calls": calls, "accepted": true }))?);
         return Ok(output::EXIT_OK);
     }
-
-    let machines = host::machines()?;
-    let machine_ids: Vec<String> = machines.keys().cloned().collect();
-    let mut state = load_watch_state();
-    let mut exit_code = output::EXIT_OK;
-
-    for (idx, rec) in active.iter().enumerate() {
-        let dir = apply::improvement_dir(&rec.id);
-        let card_path = dir.join("card.json");
-        let bin_path = dir.join("new.bin");
-        if !card_path.is_file() || !bin_path.is_file() {
-            eprintln!("watch {}: missing archived card.json or new.bin, skipping", rec.id);
-            exit_code = exit_code.max(output::EXIT_CANNOT_JUDGE);
-            continue;
-        }
-        let card = Card::load(&card_path)?;
-        let from_machine = machine_ids.get(idx % machine_ids.len().max(1)).map(String::as_str);
-
-        let verdict = capture::judge_with_scout(
-            control,
-            &card,
-            &records,
-            Some(&bin_path),
-            Some(rec),
-            calls,
-            0,
-            None,
-            from_machine,
-        )
-        .await;
-
-        match verdict {
-            Ok(v) if v.accepted => {
-                let entry = state.entry(rec.id.clone()).or_default();
-                entry.last = now_secs();
-                entry.rounds += 1;
-                entry.calls += v.judged as u64;
-                let _ = apply::append_log(
-                    &rec.id,
-                    &json!({
-                        "when": entry.last,
-                        "by": "watch",
-                        "id": rec.id,
-                        "what": "judged",
-                        "calls": v.judged,
-                        "accepted": true
-                    }),
-                );
-                eprintln!("watch {}: ok ({} calls, total {})", rec.id, v.judged, entry.calls);
-            }
-            Ok(v) if !v.different.is_empty() || !v.not_finished.is_empty() => {
-                let why = v
-                    .different
-                    .first()
-                    .or_else(|| v.not_finished.first())
-                    .map(|issue| format!("differs in call {} (size {:?}): {}", issue.call, issue.size, issue.why))
-                    .unwrap_or_else(|| "difference detected".into());
-                let _ = apply::withdraw(control, &rec.id).await;
-                let _ = apply::append_log(
-                    &rec.id,
-                    &json!({
-                        "when": now_secs(),
-                        "by": "watch",
-                        "id": rec.id,
-                        "what": "withdrawn",
-                        "why": why
-                    }),
-                );
-                eprintln!("watch {}: WITHDRAWN — {why}", rec.id);
-                exit_code = output::EXIT_FAIL;
-            }
-            Ok(v) => {
-                let _ = apply::append_log(
-                    &rec.id,
-                    &json!({
-                        "when": now_secs(),
-                        "by": "watch",
-                        "id": rec.id,
-                        "what": "judged",
-                        "calls": v.judged,
-                        "accepted": false
-                    }),
-                );
-                eprintln!("watch {}: cannot be judged ({} of {} judged)", rec.id, v.judged, v.calls);
-                if exit_code == output::EXIT_OK {
-                    exit_code = output::EXIT_CANNOT_JUDGE;
-                }
-            }
-            Err(err) => {
-                eprintln!("watch {}: cannot be judged: {err}", rec.id);
-                if exit_code == output::EXIT_OK {
-                    exit_code = output::EXIT_CANNOT_JUDGE;
-                }
-            }
-        }
+    let why = match judged {
+        Ok(verdict) => format!("{} of {} calls could be judged", verdict.judged, verdict.calls),
+        Err(why) => format!("{why:#}"),
+    };
+    watched.unjudged += 1;
+    told(apply::log(
+        id,
+        "watch",
+        "judged",
+        json!({ "calls": calls, "accepted": false, "cannot_be_judged": true, "why": why }),
+    )?);
+    if watched.unjudged >= 3 {
+        eprintln!("WARNING: {id} could not be judged {} times in a row: a person must decide", watched.unjudged);
     }
-
-    save_watch_state(&state);
-    Ok(exit_code)
+    Ok(output::EXIT_CANNOT_JUDGE)
 }
 
-/// Continuously run watch rounds every `interval`.
-pub async fn watch_loop(
+/// Round after round, until the command is stopped. A round that fails is told, and the next one comes.
+pub async fn forever(
     control: &Control,
     ids: &[String],
     calls: usize,
-    interval: Duration,
+    every: Duration,
+    json: bool,
 ) -> anyhow::Result<i32> {
     loop {
-        let _ = watch_once(control, ids, calls).await;
-        tokio::time::sleep(interval).await;
+        if let Err(why) = once(control, ids, calls, json).await {
+            eprintln!("this round failed: {why:#}");
+        }
+        tokio::time::sleep(every).await;
     }
 }

@@ -1,120 +1,99 @@
-//! Full closed loop: observe -> propose -> rollout -> (watch).
+//! The whole loop in one command: observe -> propose -> rollout. Every decision is made by the single commands.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
+use anyhow::Context;
 use serde_json::json;
 use virtax_host_module::Control;
 
 use crate::library::Card;
-use crate::observe;
-use crate::propose;
-use crate::rollout;
+use crate::observe::{self, Improve, TopLine};
+use crate::propose::{self, Asked};
+use crate::rollout::{self, Plan};
 
-fn find_card_for(file: &str, func: &str) -> Option<PathBuf> {
-    let lib_name = Path::new(file).file_name()?.to_str()?;
-    let home = std::env::var("KINSHIP_HOME").unwrap_or_else(|_| "kinship".into());
-    let path = PathBuf::from(home)
-        .join("functions")
-        .join(lib_name)
-        .join(func)
-        .join("card.json");
-    path.is_file().then_some(path)
+/// The folder with what is known about each function.
+pub fn functions() -> PathBuf {
+    let home = std::env::var("KINSHIP_HOME").map_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), PathBuf::from);
+    home.join("functions")
 }
 
-/// Run `rounds` iterations of the observe -> propose -> rollout loop.
+/// The card for a line of `top`, of a library whose file may have a longer name than its card says.
+fn card_for(line: &TopLine) -> anyhow::Result<Option<(PathBuf, Card)>> {
+    let Some(name) = &line.function else { return Ok(None) };
+    let all = functions();
+    for library in std::fs::read_dir(&all).with_context(|| format!("reading {}", all.display()))? {
+        let path = library?.path().join(name).join("card.json");
+        if path.is_file() {
+            let card = Card::load(&path)?;
+            if card.is_file(&line.file) {
+                return Ok(Some((path, card)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Up to `rounds` improvements, each of the function that is hottest by then. Gives how many there were.
 pub async fn cycle(
     control: &Control,
-    command: &str,
+    asked: &Asked<'_>,
+    plan: &Plan<'_>,
     rounds: usize,
     min_share: f64,
-    tries: usize,
-    calls: usize,
-    json_lines: bool,
-) -> anyhow::Result<()> {
+    json: bool,
+) -> anyhow::Result<usize> {
+    let mut improved = 0;
     for round in 1..=rounds {
-        let report = observe::top(control, 10, 100, None).await?;
-        if json_lines {
-            println!(
-                "{}",
-                json!({
-                    "round": round,
-                    "stage": "top",
-                    "function": serde_json::Value::Null,
-                    "result": format!("{} lines", report.lines.len())
-                })
-            );
-        }
-
-        let mut improved_any = false;
-        for line in &report.lines {
-            if line.share < min_share {
-                continue;
+        let tell = |stage: &str, function: Option<&str>, result: &str| {
+            if json {
+                println!("{}", json!({ "round": round, "stage": stage, "function": function, "result": result }));
+            } else {
+                eprintln!("round {round}: {stage} {}: {result}", function.unwrap_or(""));
             }
-            let Some(ref fname) = line.function else {
+        };
+        let report = observe::top(control, &observe::Asked { seconds: 10, rate: 100, family: None, by_program: false }).await?;
+        let hot: Vec<_> = report.lines.iter().filter(|line| line.share >= min_share && line.function.is_some()).collect();
+        tell("top", None, &hot.iter().filter_map(|line| line.function.as_deref()).collect::<Vec<_>>().join(", "));
+
+        let before = improved;
+        for line in hot.into_iter().filter(|line| line.improve == Improve::CanHaveADoor) {
+            let function = line.function.as_deref();
+            let Some((path, card)) = card_for(line)? else {
+                tell("skip", function, "needs a card: kinship top --card N writes the beginning of one");
                 continue;
             };
-            if line.improve != "can_have_a_door" {
-                continue;
-            }
-            let Some(card_path) = find_card_for(&line.file, fname) else {
-                eprintln!("skip {fname} ({:.1}%): needs a card (kinship top --card)", line.share * 100.0);
-                if json_lines {
-                    println!(
-                        "{}",
-                        json!({
-                            "round": round,
-                            "stage": "skip",
-                            "function": fname,
-                            "result": "needs a card"
-                        })
-                    );
+            let dir = match propose::propose(control, &card, &path, asked).await {
+                Ok(Some(dir)) => dir,
+                Ok(None) => {
+                    tell("propose", function, "no version was accepted");
+                    continue;
                 }
-                continue;
+                Err(why) => {
+                    tell("propose", function, &format!("{why:#}"));
+                    continue;
+                }
             };
-
-            let card = Card::load(&card_path)?;
-            let accepted = propose::propose(control, &card, &card_path, command, tries, calls, false).await?;
-            if json_lines {
-                println!(
-                    "{}",
-                    json!({
-                        "round": round,
-                        "stage": "propose",
-                        "function": fname,
-                        "result": if accepted.is_some() { "accepted" } else { "none" }
-                    })
-                );
-            }
-            let Some(dir) = accepted else {
-                continue;
-            };
-
-            let rolled = rollout::rollout(control, &card, &dir, &[5, 25, 100], 1, None, calls).await;
-            if json_lines {
-                println!(
-                    "{}",
-                    json!({
-                        "round": round,
-                        "stage": "rollout",
-                        "function": fname,
-                        "result": if rolled.is_ok() { "100%" } else { "withdrawn" }
-                    })
-                );
-            }
-            if rolled.is_ok() {
-                improved_any = true;
-                break;
+            tell("propose", function, &format!("accepted: {}", dir.display()));
+            match rollout::rollout(control, &card, &dir, plan).await {
+                Ok(id) => {
+                    tell("rollout", function, &format!("{id} is at 100"));
+                    improved += 1;
+                    break;
+                }
+                Err(why) => tell("rollout", function, &format!("{why:#}")),
             }
         }
-
-        if !improved_any {
-            eprintln!("cycle round {round}: no qualifying function improved");
+        if improved == before {
             break;
         }
     }
-
-    eprintln!(
-        "tip: keep judging after 100% with:\n  sudo systemd-run --unit kinship-watch --property=Restart=on-failure $HOME/virtax/kinship/demo/vm/k watch --every 10m"
-    );
-    Ok(())
+    let watched = Command::new("systemctl").args(["is-active", "--quiet", "kinship-watch"]).status();
+    if improved > 0 && !watched.is_ok_and(|status| status.success()) {
+        eprintln!(
+            "nothing goes on judging what was given out. Start it with:\n  sudo systemd-run --unit kinship-watch \
+             --property=Restart=on-failure $HOME/virtax/kinship/demo/vm/k watch --every 10m"
+        );
+    }
+    Ok(improved)
 }

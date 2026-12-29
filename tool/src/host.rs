@@ -91,6 +91,22 @@ pub fn page(control: &Control, region: &str, number: u64) -> anyhow::Result<Box<
     Ok(bytes)
 }
 
+/// A number below `most`, another one each time.
+pub fn random(most: usize) -> usize {
+    use std::hash::{BuildHasher, RandomState};
+    (RandomState::new().hash_one(0) % most.max(1) as u64) as usize
+}
+
+/// The folder only root may look into: verdicts and calls come from real machines.
+pub fn make_state_dir() -> anyhow::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(STATE_DIR)
+        .with_context(|| format!("creating {STATE_DIR}"))
+}
+
 /// Return the lowest (base) shared layer in a machine's chain.
 pub fn base_layer(region: &Region) -> Option<&str> {
     region.under.first().map(String::as_str)

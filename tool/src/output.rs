@@ -7,23 +7,34 @@ pub const EXIT_OK: i32 = 0;
 pub const EXIT_FAIL: i32 = 1;
 pub const EXIT_CANNOT_JUDGE: i32 = 3;
 
+/// Not a refusal: nothing could be said about the code. Ends the command with [`EXIT_CANNOT_JUDGE`].
+#[derive(Debug)]
+pub struct CannotJudge(pub String);
+
+impl std::fmt::Display for CannotJudge {
+    fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(to, "cannot be judged: {}", self.0)
+    }
+}
+
+impl std::error::Error for CannotJudge {}
+
+pub fn exit_code(err: &anyhow::Error) -> i32 {
+    if err.is::<CannotJudge>() { EXIT_CANNOT_JUDGE } else { EXIT_FAIL }
+}
+
 /// Emit JSON to stdout when `json` is true, or print the human-readable `text` otherwise.
 pub fn show<T: Serialize>(json: bool, value: &T, text: impl FnOnce(&T) -> String) -> anyhow::Result<()> {
     if json {
-        print_json(value)?;
+        println!("{}", serde_json::to_string_pretty(value)?);
     } else {
         println!("{}", text(value));
     }
     Ok(())
 }
 
-/// Emit a JSON value to stdout.
-pub fn print_json<T: Serialize>(value: &T) -> anyhow::Result<()> {
-    println!("{}", serde_json::to_string_pretty(value)?);
-    Ok(())
-}
-
-/// Emit an error message on stderr prefixed with `kinship: `.
-pub fn print_error(err: &anyhow::Error) {
-    eprintln!("kinship: {err}");
+/// The time as verdicts and logs have it: `2026-12-27T14:03:11Z`.
+pub fn now() -> String {
+    let now = jiff::Timestamp::now();
+    now.round(jiff::Unit::Second).unwrap_or(now).to_string()
 }

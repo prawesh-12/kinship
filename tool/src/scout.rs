@@ -1,211 +1,296 @@
 //! Throwaway egress-blocked scout forks used for `atlas`, capture, and judging.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::{host, vx};
 
 pub const SCOUT_PREFIX: &str = "kinship-scout-";
 pub const NOW_POINT_PREFIX: &str = "kinship-now-";
 
-#[derive(Debug, Clone)]
+/// A fork that is stopped and looked into. Removed when dropped, with the point made for it, unless it was there before.
+#[derive(Debug)]
 pub struct Scout {
     pub machine: String,
     pub region: host::Region,
     pub socket: PathBuf,
     pub point: String,
-    pub made_point: bool,
+    made_point: bool,
+    keep: bool,
 }
 
 impl Scout {
     pub fn orders(&self) -> host::Orders {
         host::orders(&self.socket)
     }
+
+    /// Where its calls come from, as a verdict says it.
+    pub fn described(&self) -> String {
+        format!("{} ({})", self.machine, self.point)
+    }
 }
 
-/// Removes the scout (and its temporary point if created by `make_from`) on drop.
-pub struct Guard(pub Option<Scout>);
-
-impl Drop for Guard {
+impl Drop for Scout {
     fn drop(&mut self) {
-        if let Some(scout) = self.0.take() {
-            remove(&scout.machine);
-            if scout.made_point {
-                let _ = vx::bytes(&["point", "remove", &scout.point]);
-            }
+        if self.keep {
+            return;
+        }
+        remove(&self.machine);
+        if self.made_point {
+            remove_point(&self.point);
         }
     }
 }
 
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+/// Which machine to look into.
+#[derive(Debug, Clone, Copy)]
+pub enum Origin<'a> {
+    /// A fork of this point.
+    Point(&'a str),
+    /// A fork of this running relative as it is now.
+    Relative(&'a str),
+    /// A scout that is there already, and stays.
+    Existing(&'a str),
+    /// A fork of the point this family machine was made from.
+    FamilyOf(&'a str),
 }
 
-fn pick_boot_disk(point_json: &serde_json::Value) -> anyhow::Result<String> {
-    let disks = point_json
-        .get("disks")
-        .and_then(|d| d.as_array())
-        .context("point JSON missing disks array")?;
-    let boot = disks
-        .iter()
-        .find(|d| d.get("name").and_then(|n| n.as_str()) == Some("boot"))
-        .or_else(|| disks.first())
-        .context("point has no disks")?;
-    boot.get("disk")
-        .and_then(|d| d.as_str())
-        .map(String::from)
-        .context("point disk missing id")
-}
-
-fn pick_network(point_json: &serde_json::Value) -> anyhow::Result<String> {
-    if let Some(of) = point_json.get("of").and_then(|v| v.as_str())
-        && let Ok(m) = vx::json(&["machine", "get", of])
-        && let Some(net) = m
-            .pointer("/networks/0/network")
-            .or_else(|| m.pointer("/net/0/network"))
-            .and_then(|v| v.as_str())
-    {
-        return Ok(net.to_string());
+pub async fn get(origin: Origin<'_>) -> anyhow::Result<Scout> {
+    match origin {
+        Origin::Point(point) => make(point).await,
+        Origin::Relative(machine) => make_from(machine).await,
+        Origin::Existing(machine) => existing(machine).await,
+        Origin::FamilyOf(machine) => make(&point_of(machine)?).await,
     }
-    let nets = vx::json(&["network", "list"])?;
-    nets.as_array()
-        .and_then(|arr| arr.first())
-        .and_then(|n| n.get("id"))
-        .and_then(|v| v.as_str())
-        .map(String::from)
-        .context("could not determine network for scout fork")
+}
+
+/// A name no other scout or point has, also of this process.
+fn fresh_name(prefix: &str) -> String {
+    static MADE: AtomicU32 = AtomicU32::new(0);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let number = MADE.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}{now}-{}-{number}", std::process::id())
+}
+
+fn id_of(made: &Value, what: &str) -> anyhow::Result<String> {
+    let id = made.get("id").and_then(Value::as_str);
+    id.map(String::from).with_context(|| format!("vx gave no id for the {what}"))
+}
+
+fn boot_disk(point: &Value) -> anyhow::Result<&str> {
+    let disks = point.get("disks").and_then(Value::as_array).context("the point has no list of disks")?;
+    disks
+        .iter()
+        .find(|disk| disk.get("name").and_then(Value::as_str) == Some("boot"))
+        .or_else(|| disks.first())
+        .and_then(|disk| disk.get("disk")?.as_str())
+        .context("the point has no disk")
+}
+
+/// The network of the first net in a machine's or a point's `shape`.
+fn network(described: &Value) -> Option<&str> {
+    let devices = described.pointer("/shape/devices")?.as_array()?;
+    devices
+        .iter()
+        .find(|device| device.get("kind").and_then(Value::as_str) == Some("net"))
+        .and_then(|net| net.get("network")?.as_str())
 }
 
 /// Create a new egress-blocked scout fork from `point` and wait for its VMM socket.
 pub async fn make(point: &str) -> anyhow::Result<Scout> {
-    make_inner(point, false).await
-}
+    let info = vx::json(&["point", "get", point])?;
+    let net = format!("eth0={}", network(&info).context("the point's machine has no net")?);
+    let name = fresh_name(SCOUT_PREFIX);
 
-async fn make_inner(point: &str, made_point: bool) -> anyhow::Result<Scout> {
-    let pinfo = vx::json(&["point", "get", point])?;
-    let frozen = pick_boot_disk(&pinfo)?;
-    let net = pick_network(&pinfo)?;
-    let name = format!("{SCOUT_PREFIX}{}-{}", unix_now(), std::process::id());
-
-    let copy_json = vx::json(&["disk", "copy", &frozen, "--name", &name])?;
-    let copy_id = copy_json
-        .get("id")
-        .and_then(|v| v.as_str())
-        .context("disk copy returned no id")?
-        .to_string();
-    let _ = vx::bytes(&["disk", "wait", &copy_id])?;
-
-    let net_arg = format!("eth0={net}");
-    let created = vx::json(&[
-        "machine",
-        "create",
-        &copy_id,
-        "--point",
-        point,
-        "--name",
-        &name,
-        "--net",
-        &net_arg,
-        "--egress",
-        "eth0=none",
-        "--wait",
-    ])?;
-    let machine = created
-        .get("id")
-        .and_then(|v| v.as_str())
-        .context("machine create returned no id")?
-        .to_string();
-
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Ok(machines) = host::machines()
-            && let Some(region) = machines.get(&machine)
-            && let Ok(sockets) = host::sockets().await
-            && let Some(socket) = sockets.get(&machine)
-        {
-            return Ok(Scout {
-                machine,
-                region: region.clone(),
-                socket: socket.clone(),
-                point: point.to_string(),
-                made_point,
-            });
-        }
-        if Instant::now() >= deadline {
-            remove(&machine);
-            if made_point {
-                let _ = vx::bytes(&["point", "remove", point]);
+    let copy = id_of(&vx::json(&["disk", "copy", boot_disk(&info)?, "--name", &name])?, "copied disk")?;
+    let created = vx::bytes(&["disk", "wait", &copy]).and_then(|_| {
+        vx::json(&[
+            "machine", "create", &copy, "--point", point, "--name", &name, "--net", &net, "--egress", "eth0=none",
+            "--wait",
+        ])
+    });
+    let machine = match created.and_then(|made| id_of(&made, "scout")) {
+        Ok(machine) => machine,
+        Err(why) => {
+            // The machine may be there though it did not come up.
+            for left in list()?.iter().filter(|left| left.name == name) {
+                remove(&left.id);
             }
-            bail!("scout {machine} did not appear in held.json and VMM sockets within 30s");
+            let _ = vx::bytes(&["disk", "remove", &copy]);
+            return Err(why.context("no scout could be made"));
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    match held(&machine).await {
+        Ok((region, socket)) => {
+            Ok(Scout { machine, region, socket, point: point.to_string(), made_point: false, keep: false })
+        }
+        Err(why) => {
+            remove(&machine);
+            Err(why)
+        }
     }
 }
 
 /// Capture a fresh point of a running relative and launch a scout from it.
 pub async fn make_from(machine: &str) -> anyhow::Result<Scout> {
-    let point_name = format!("{NOW_POINT_PREFIX}{}-{}", unix_now(), std::process::id());
     let start = Instant::now();
-    let captured = vx::json(&["machine", "capture", machine, "--name", &point_name])?;
-    let point_id = captured
-        .get("id")
-        .and_then(|v| v.as_str())
-        .context("machine capture returned no point id")?
-        .to_string();
-    let _ = vx::bytes(&["point", "wait", &point_id])?;
-    let paused_ms = start.elapsed().as_millis();
-    eprintln!("captured point {point_id} of {machine} in {paused_ms} ms");
-    make_inner(&point_id, true).await
-}
-
-/// Determine the point ID a family machine was created from.
-pub fn point_of(machine: &str) -> anyhow::Result<String> {
-    if let Ok(info) = vx::json(&["machine", "get", machine])
-        && let Some(point) = info
-            .get("point")
-            .or_else(|| info.get("from_point"))
-            .and_then(|v| v.as_str())
-        && !point.is_empty()
-    {
-        return Ok(point.to_string());
-    }
-    if let Some(sudo_user) = std::env::var("SUDO_USER").ok().filter(|s| !s.is_empty()) {
-        let sudo_family = format!("/home/{sudo_user}/family.json");
-        if let Ok(raw) = std::fs::read_to_string(&sudo_family)
-            && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
-            && let Some(point) = val.get("point").and_then(|v| v.as_str())
-        {
-            return Ok(point.to_string());
+    let name = fresh_name(NOW_POINT_PREFIX);
+    let point = id_of(&vx::json(&["machine", "capture", machine, "--name", &name])?, "point")?;
+    let taken = start.elapsed().as_millis();
+    let made = match vx::bytes(&["point", "wait", &point]) {
+        Ok(_) => make(&point).await,
+        Err(why) => Err(why),
+    };
+    match made {
+        Ok(mut scout) => {
+            eprintln!("a point of {machine} was taken in {taken} ms");
+            scout.made_point = true;
+            Ok(scout)
+        }
+        Err(why) => {
+            remove_point(&point);
+            Err(why)
         }
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/ubuntu".into());
-    let family_path = format!("{home}/family.json");
-    if let Ok(raw) = std::fs::read_to_string(&family_path)
-        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
-        && let Some(point) = val.get("point").and_then(|v| v.as_str())
-    {
-        return Ok(point.to_string());
-    }
-    let points = vx::json(&["point", "list"])?;
-    points
-        .as_array()
-        .and_then(|arr| arr.last())
-        .and_then(|p| p.get("id"))
-        .and_then(|v| v.as_str())
-        .map(String::from)
-        .context("could not determine point for machine; pass --of POINT")
 }
 
-/// Stop and remove a scout machine and its disk. Never panics or errors loudly.
+async fn existing(machine: &str) -> anyhow::Result<Scout> {
+    if !list()?.iter().any(|scout| scout.id == machine) {
+        bail!("{machine} is not a scout: kinship stops only scouts, see kinship scouts");
+    }
+    let (region, socket) = held(machine).await?;
+    Ok(Scout {
+        machine: machine.to_string(),
+        region,
+        socket,
+        point: "an existing scout".into(),
+        made_point: false,
+        keep: true,
+    })
+}
+
+/// The machine's memory and its vmm's socket, once this server has both.
+async fn held(machine: &str) -> anyhow::Result<(host::Region, PathBuf)> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(region) = host::machines()?.remove(machine)
+            && let Some(socket) = host::sockets().await?.remove(machine)
+        {
+            return Ok((region, socket));
+        }
+        if Instant::now() >= deadline {
+            bail!("machine {machine} did not come up on this server within 30 s");
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// What `family.sh` wrote, of whoever called sudo.
+fn family_file() -> Option<Value> {
+    let homes = [
+        std::env::var("SUDO_USER").ok().map(|user| format!("/home/{user}")),
+        std::env::var("HOME").ok(),
+    ];
+    homes
+        .into_iter()
+        .flatten()
+        .find_map(|home| serde_json::from_slice(&std::fs::read(format!("{home}/family.json")).ok()?).ok())
+}
+
+fn forks(family: &Value) -> Vec<&str> {
+    let forks = family.get("forks").and_then(Value::as_array);
+    forks.into_iter().flatten().filter_map(Value::as_str).collect()
+}
+
+/// The point a family machine was made from. Virtax does not say it of a machine, so it comes from
+/// `KINSHIP_POINT` or from `family.json`, and only for a machine that has the same lowest layer as one named there.
+pub fn point_of(machine: &str) -> anyhow::Result<String> {
+    if let Ok(point) = std::env::var("KINSHIP_POINT")
+        && !point.is_empty()
+    {
+        return Ok(point);
+    }
+    let machines = host::machines()?;
+    let base = |id: &str| machines.get(id).and_then(host::base_layer);
+    family_file()
+        .filter(|family| {
+            let forks = forks(family);
+            forks.contains(&machine) || forks.iter().any(|fork| base(fork).is_some() && base(fork) == base(machine))
+        })
+        .and_then(|family| Some(family.get("point")?.as_str()?.to_string()))
+        .with_context(|| format!("the point {machine} was made from is not known: set KINSHIP_POINT to it"))
+}
+
+/// The running machines on this server but for scouts, by the lowest layer they share.
+pub fn families() -> anyhow::Result<BTreeMap<String, Vec<String>>> {
+    let scouts = list()?;
+    let mut families: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (id, region) in host::machines()? {
+        if let Some(base) = host::base_layer(&region)
+            && !scouts.iter().any(|scout| scout.id == id)
+        {
+            families.entry(base.to_string()).or_default().push(id);
+        }
+    }
+    Ok(families)
+}
+
+/// The machines of the family that is worked on: the one `family.json` names, else the largest here.
+pub fn family() -> anyhow::Result<Vec<String>> {
+    let families = families()?;
+    let named = family_file().and_then(|file| {
+        let forks = forks(&file);
+        families.values().find(|ids| ids.iter().any(|id| forks.contains(&id.as_str()))).cloned()
+    });
+    named
+        .or_else(|| families.into_values().max_by_key(Vec::len))
+        .context("no machine runs on this server: wake one machine of the family first")
+}
+
+/// The running machines that have `parent` under them, but for scouts.
+pub fn relatives(parent: &str) -> anyhow::Result<Vec<String>> {
+    let machines = host::machines()?;
+    let has = |id: &String| machines.get(id).is_some_and(|region| region.under.iter().any(|layer| layer == parent));
+    Ok(families()?.into_values().flatten().filter(has).collect())
+}
+
+/// A scout at another moment of work: from a relative taken by chance, not `not`, else from the family's point. Gives
+/// the relative, and how many calls to let go first: forks of one point all begin with the same calls.
+pub async fn fresh(parent: &str, not: Option<&str>) -> anyhow::Result<(Scout, Option<String>, usize)> {
+    let mut all = relatives(parent)?;
+    if all.len() > 1 {
+        all.retain(|id| Some(id.as_str()) != not);
+    }
+    let Some(machine) = all.get(host::random(all.len())).cloned() else {
+        bail!("no running machine has {parent}: wake one machine of the family first");
+    };
+    match make_from(&machine).await {
+        Ok(scout) => Ok((scout, Some(machine), 0)),
+        Err(why) => {
+            eprintln!("no scout from {machine} as it is now ({why:#}): taking the family's point");
+            Ok((get(Origin::FamilyOf(&machine)).await?, None, host::random(2000)))
+        }
+    }
+}
+
+/// Stop and remove a scout machine and its disk. Never fails loudly: it is called on every way out.
 pub fn remove(machine: &str) {
     let _ = vx::bytes(&["machine", "stop", machine, "--wait"]);
-    let _ = vx::bytes(&["machine", "remove", machine, "--disks", "all"]);
+    if let Err(why) = vx::bytes(&["machine", "remove", machine, "--disks", "all"]) {
+        eprintln!("scout {machine} is left behind, kinship scouts --remove takes it away: {why:#}");
+    }
+}
+
+fn remove_point(point: &str) {
+    if let Err(why) = vx::bytes(&["point", "remove", point]) {
+        eprintln!("point {point} is left behind, kinship scouts --remove takes it away: {why:#}");
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -215,43 +300,48 @@ pub struct ScoutInfo {
     pub phase: String,
 }
 
+fn text(of: &Value, key: &str) -> String {
+    of.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
 /// List all machines whose name begins with `kinship-scout-`.
 pub fn list() -> anyhow::Result<Vec<ScoutInfo>> {
-    let raw = vx::json(&["machine", "list"])?;
-    let mut out = Vec::new();
-    if let Some(arr) = raw.as_array() {
-        for m in arr {
-            let name = m.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if name.starts_with(SCOUT_PREFIX) {
-                out.push(ScoutInfo {
-                    id: m.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    name: name.to_string(),
-                    phase: m.get("phase").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                });
-            }
-        }
-    }
-    Ok(out)
+    Ok(vx::list(&["machine", "list"], "machines")?
+        .iter()
+        .map(|one| ScoutInfo { id: text(one, "id"), name: text(one, "name"), phase: text(one, "phase") })
+        .filter(|one| one.name.starts_with(SCOUT_PREFIX))
+        .collect())
 }
 
 /// Remove all leftover scouts and temporary `kinship-now-*` points.
 pub fn remove_all() -> anyhow::Result<usize> {
     let scouts = list()?;
-    let count = scouts.len();
-    for s in &scouts {
-        remove(&s.id);
+    for scout in &scouts {
+        remove(&scout.id);
     }
-    if let Ok(points) = vx::json(&["point", "list"])
-        && let Some(arr) = points.as_array()
-    {
-        for p in arr {
-            let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if name.starts_with(NOW_POINT_PREFIX)
-                && let Some(id) = p.get("id").and_then(|v| v.as_str())
-            {
-                let _ = vx::bytes(&["point", "remove", id]);
-            }
+    for point in vx::list(&["point", "list"], "points")? {
+        if text(&point, "name").starts_with(NOW_POINT_PREFIX) {
+            remove_point(&text(&point, "id"));
         }
     }
-    Ok(count)
+    Ok(scouts.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_net_and_a_boot_disk_are_found_as_vx_writes_them() {
+        let point = serde_json::json!({
+            "id": "pnt-1",
+            "shape": { "devices": [
+                { "kind": "block", "name": "boot", "disk": "dsk-0" },
+                { "kind": "net", "name": "eth0", "network": "net-1", "egress": true },
+            ] },
+            "disks": [{ "name": "data", "disk": "dsk-1" }, { "name": "boot", "disk": "dsk-2" }],
+        });
+        assert_eq!(network(&point), Some("net-1"));
+        assert_eq!(boot_disk(&point).unwrap(), "dsk-2");
+    }
 }

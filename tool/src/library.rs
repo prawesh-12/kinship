@@ -22,8 +22,19 @@ impl Card {
     pub fn load(path: &std::path::Path) -> anyhow::Result<Self> {
         let raw = std::fs::read_to_string(path)
             .with_context(|| format!("reading card {}", path.display()))?;
-        serde_json::from_str(&raw).with_context(|| format!("parsing card {}", path.display()))
+        serde_json::from_str(&raw)
+            .with_context(|| format!("card {}: is every \"?\" filled in", path.display()))
     }
+
+    /// Whether `path`, as a running program maps it, is this card's library: programs show the file that
+    /// `libz.so.1` links to, `libz.so.1.3.1`.
+    pub fn is_file(&self, path: &str) -> bool {
+        is_library(&self.file, path)
+    }
+}
+
+pub fn is_library(named: &str, path: &str) -> bool {
+    path.strip_prefix(named).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
 #[derive(Debug, Clone)]
@@ -58,7 +69,7 @@ impl Library {
 
         let code_seg = file
             .segments()
-            .find(|seg| matches!(seg.flags(), SegmentFlags::Elf { p_flags } if p_flags & 1 != 0))
+            .find(|seg| matches!(seg.flags(), SegmentFlags::Elf { p_flags, .. } if p_flags.0 & 1 != 0))
             .context("library has no executable segment")?;
 
         let (file_off, _file_len) = code_seg.file_range();
@@ -148,5 +159,18 @@ impl Library {
         let avail = (self.bytes.len() - start).min(len);
         out[..avail].copy_from_slice(&self.bytes[start..start + avail]);
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_library;
+
+    #[test]
+    fn a_library_is_known_by_the_file_its_link_leads_to() {
+        assert!(is_library("/usr/lib/libz.so.1", "/usr/lib/libz.so.1"));
+        assert!(is_library("/usr/lib/libz.so.1", "/usr/lib/libz.so.1.3.1"));
+        assert!(!is_library("/usr/lib/libz.so.1", "/usr/lib/libz.so.12"));
+        assert!(!is_library("/usr/lib/libz.so.1", "/usr/lib/libzstd.so.1"));
     }
 }

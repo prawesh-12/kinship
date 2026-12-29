@@ -16,177 +16,166 @@ use crate::vx;
 #[derive(Debug, Clone, Serialize)]
 pub struct Place {
     pub function: RecFunction,
+    /// The family machine that was looked at.
+    pub machine: String,
     pub entry_page: u64,
     pub free_page: u64,
     pub base: String,
     pub parent: String,
+    /// The layers a new improvement is built over.
     pub family: Vec<String>,
     pub size: u64,
+    /// The library's code as those layers have it.
     #[serde(skip_serializing)]
     pub code: Vec<u8>,
     pub entry: usize,
     pub end: usize,
-    pub first_file_page: u64,
     pub family_count: usize,
 }
 
-/// Find the shared parent layer, memory pages, and current code view for `card`.
-/// Never modifies or executes anything inside a family machine.
+impl Place {
+    /// Where the page of the free place begins in `code`.
+    pub fn free_start(&self) -> usize {
+        self.end.saturating_sub(1) / 4096 * 4096
+    }
+}
+
+/// The machine wrote to one of the pages itself, so it says nothing about its family.
+#[derive(Debug)]
+struct OwnCopy(String);
+
+impl std::fmt::Display for OwnCopy {
+    fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(to, "machine {} has a copy of its own of the page: take another machine", self.0)
+    }
+}
+
+impl std::error::Error for OwnCopy {}
+
+/// The improvement of `name` that is given out now: a new one takes its place, and is built without its door.
+pub fn newest_open<'a>(records: &'a [Record], name: &str) -> Option<&'a str> {
+    records
+        .iter()
+        .filter(|one| one.function.name == name && one.share > 0)
+        .max_by_key(|one| one.order)
+        .map(|one| one.id.as_str())
+}
+
+/// Where the function of `card` is in the family's memory, and what a new version of it is built over: everything but
+/// the door of the one it `replaces`. Looks at `machine`, or at the family's machines until one has no copy of its own.
+/// Only reads.
 pub async fn find(
+    control: &Control,
+    card: &Card,
+    records: &[Record],
+    replaces: Option<&str>,
+    machine: Option<&str>,
+) -> anyhow::Result<Place> {
+    let family = match machine {
+        Some(machine) => vec![machine.to_string()],
+        None => scout::family()?,
+    };
+    let mut last = None;
+    for machine in &family {
+        match find_in(control, card, machine, records, replaces).await {
+            Err(why) if why.is::<OwnCopy>() => last = Some(why),
+            done => return done,
+        }
+    }
+    Err(last.context("the family has no running machine")?)
+}
+
+async fn find_in(
     control: &Control,
     card: &Card,
     machine: &str,
     records: &[Record],
     replaces: Option<&str>,
 ) -> anyhow::Result<Place> {
-    let all_machines = host::machines()?;
-    let region = all_machines
-        .get(machine)
-        .with_context(|| format!("machine {machine} is not held on this server"))?;
+    let machines = host::machines()?;
+    let region = machines.get(machine).with_context(|| format!("machine {machine} does not run on this server"))?;
 
-    let lib_bytes = vx::file(machine, &card.file)?;
-    let lib = Library::parse(lib_bytes)?;
-    let func = lib.function(&card.name)?;
+    let lib = Library::parse(vx::file(machine, &card.file)?)?;
+    let function = lib.function(&card.name)?;
+    ensure!(lib.code.file % 4096 == 0, "the code of {} does not begin at a page", card.file);
+    let entry = (function.address - lib.code.address) as usize;
+    let end = lib.code.size as usize;
+    let (entry_start, free_start) = (entry / 4096 * 4096, end.saturating_sub(1) / 4096 * 4096);
 
-    let entry_file_off = lib.file_offset(func.address);
-    let entry_file_page = entry_file_off / 4096 * 4096;
-    ensure!(
-        entry_file_page >= lib.code.file,
-        "entry file page {entry_file_page:#x} precedes code segment start {:#x}",
-        lib.code.file
-    );
-    let last_code_off = lib.code.file + lib.code.size.saturating_sub(1);
-    let last_file_page = last_code_off / 4096 * 4096;
-
-    let base = host::base_layer(region)
-        .context("machine has no base shared layer")?
-        .to_string();
-    let point = scout::point_of(machine)?;
-    let lines = atlas::of_family(&base, &point).await?;
-
-    let find_line = |file_off: u64| -> anyhow::Result<&atlas::Line> {
+    let base = host::base_layer(region).context("the machine stands on no shared layer: it is no fork")?.to_string();
+    let lines = atlas::of_family(&base, machine).await?;
+    let page_of = |start: usize| -> anyhow::Result<u64> {
+        let offset = lib.code.file + start as u64;
         let line = lines
             .iter()
-            .find(|l| l.file == card.file && l.offset == file_off)
-            .with_context(|| format!("page for {}+{file_off:#x} is not in memory", card.file))?;
+            .find(|line| card.is_file(&line.file) && line.offset == offset)
+            .with_context(|| format!("no program of the family has {} at {offset:#x} in memory", card.file))?;
         ensure!(
             line.pinned,
-            "the machine may drop page {} ({}+{file_off:#x}): pin the library in the parent",
+            "the machine may drop page {} ({} at {offset:#x}): pin the library in the parent",
             line.page,
             card.file
         );
-        Ok(line)
+        Ok(line.page)
     };
+    let (entry_page, free_page) = (page_of(entry_start)?, page_of(free_start)?);
 
-    let entry_line = find_line(entry_file_page)?;
-    let free_line = find_line(last_file_page)?;
-    let entry_page = entry_line.page;
-    let free_page = free_line.page;
+    let theirs: Vec<String> = region.under.iter().filter(|layer| !layer.starts_with("kin-")).cloned().collect();
+    let at = parent(control, &theirs, &[entry_page, free_page])?;
+    let parent = theirs[at].clone();
+    let of_parent: Vec<&Record> = records.iter().filter(|one| one.parent == parent).collect();
+    let improvements: Vec<plan::Improvement> = of_parent.iter().map(|one| (*one).clone().into()).collect();
+    let family = plan::below(&theirs[..=at], &improvements, replaces);
 
-    // Walk non-kinship layers top-down to find the owning parent layer for either page.
-    let chain_no_kin: Vec<String> = region
-        .under
-        .iter()
-        .filter(|l| !l.starts_with("kin-"))
-        .cloned()
-        .collect();
-    let parent = find_parent(control, &chain_no_kin, entry_page, free_page)
-        .unwrap_or_else(|| base.clone());
-
-    let parent_idx = chain_no_kin
-        .iter()
-        .position(|l| l == &parent)
-        .unwrap_or(0);
-    let family_base: Vec<String> = chain_no_kin[..=parent_idx].to_vec();
-
-    let parent_imps: Vec<plan::Improvement> = records
-        .iter()
-        .filter(|r| r.parent == parent)
-        .cloned()
-        .map(Into::into)
-        .collect();
-    let family = plan::below(&family_base, &parent_imps, replaces);
-
-    let mut code = lib.segment_bytes()?;
-    let first_file_page = lib.code.file / 4096;
-    let entry_idx = (entry_file_off - lib.code.file) as usize;
-    let end_idx = lib.code.size as usize;
-
-    let pages = layers::view(control, region.size, &family, &[entry_page, free_page])?;
-    let entry_slice_start = (entry_file_page - lib.code.file) as usize;
-    let free_slice_start = (last_file_page - lib.code.file) as usize;
-
-    // Step 5: verify unmodified bytes on the entry page match the library file on disk.
-    let touched_by_records = |page: u64, off: usize| -> bool {
-        records.iter().any(|r| {
-            r.parent == parent
-                && r.edits.iter().any(|e| {
-                    e.page == page && off >= e.offset as usize && off < e.offset as usize + e.new.len()
-                })
+    // Where no improvement changed anything, the pages must be the library's, and the machine's own what its family has.
+    let changed = |page: u64, offset: usize| {
+        of_parent.iter().flat_map(|one| &one.edits).any(|edit| {
+            let start = edit.offset as usize;
+            edit.page == page && (start..start + edit.new.len()).contains(&offset)
         })
     };
-    if entry_slice_start + 4096 <= code.len() {
-        for off in 0..4096usize {
-            if !touched_by_records(entry_page, off) && pages[0][off] != code[entry_slice_start + off]
-            {
-                bail!("the pages found are not this library's (mismatch at entry page offset {off:#x})");
+    let mut code = lib.segment_bytes()?;
+    let seen = layers::view(control, region.size, &family, &[entry_page, free_page])?;
+    for (page, start, seen) in [(entry_page, entry_start, &seen[0]), (free_page, free_start, &seen[1])] {
+        let own = host::page(control, &region.name, page)?;
+        for offset in (0..4096).filter(|offset| !changed(page, *offset)) {
+            if seen[offset] != code[start + offset] {
+                bail!("page {page} is not this library's: it differs from the file at {offset:#x}");
+            }
+            if own[offset] != seen[offset] {
+                return Err(OwnCopy(machine.to_string()).into());
             }
         }
-    }
-
-    if entry_slice_start + 4096 <= code.len() {
-        code[entry_slice_start..entry_slice_start + 4096].copy_from_slice(&pages[0][..]);
-    }
-    if free_slice_start + 4096 <= code.len() {
-        code[free_slice_start..free_slice_start + 4096].copy_from_slice(&pages[1][..]);
-    }
-
-    let family_count = all_machines
-        .values()
-        .filter(|r| r.under.iter().any(|l| l == &parent))
-        .count();
-
-    if entry_idx >= code.len() {
-        bail!("entry offset {entry_idx} outside code buffer ({})", code.len());
+        code[start..start + 4096].copy_from_slice(&seen[..]);
     }
 
     Ok(Place {
-        function: RecFunction {
-            file: card.file.clone(),
-            name: card.name.clone(),
-            build_id: lib.build_id,
-        },
+        function: RecFunction { file: card.file.clone(), name: card.name.clone(), build_id: lib.build_id },
+        machine: machine.to_string(),
         entry_page,
         free_page,
         base,
+        family_count: scout::relatives(&parent)?.len(),
         parent,
         family,
         size: region.size,
         code,
-        entry: entry_idx,
-        end: end_idx,
-        first_file_page,
-        family_count,
+        entry,
+        end,
     })
 }
 
-fn find_parent(
-    control: &Control,
-    chain: &[String],
-    entry_page: u64,
-    free_page: u64,
-) -> Option<String> {
-    for layer in chain.iter().rev() {
-        let Ok(name) = layers::layer_name(layer) else { continue };
-        let Ok(Ok(runs)) = control.holds(&name) else { continue };
-        for run in runs {
-            let start = run.from.0 / 4096;
-            let end = (run.from.0 + run.size.0) / 4096;
-            if (entry_page >= start && entry_page < end) || (free_page >= start && free_page < end)
-            {
-                return Some(layer.clone());
-            }
+/// The place in `chain` of the highest layer that has one of `pages`.
+fn parent(control: &Control, chain: &[String], pages: &[u64]) -> anyhow::Result<usize> {
+    for (at, layer) in chain.iter().enumerate().rev() {
+        let runs = control.holds(&layers::layer_name(layer)?)?.with_context(|| format!("layer {layer}"))?;
+        let has = |page: &u64| {
+            let from = page * 4096;
+            runs.iter().any(|run| (run.from.0..run.from.0 + run.size.0).contains(&from))
+        };
+        if pages.iter().any(has) {
+            return Ok(at);
         }
     }
-    None
+    bail!("no shared layer has the library's pages: this machine shares them with no other")
 }

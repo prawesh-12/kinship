@@ -1,14 +1,13 @@
 //! Live status inspection (by reading guest bytes) and `Mend` repair for own copies.
 
-use std::collections::BTreeMap;
-
 use anyhow::Context;
 use kinship_plan::plan;
-use kinship_plan::record::Record;
+use kinship_plan::record::{PageEdit, Record};
 use serde::Serialize;
 use virtax_host_module::Control;
 use virtax_vmm::{MendRequest, mend_request};
 
+use crate::capture::is_door;
 use crate::{host, vx};
 
 #[derive(Debug, Clone, Serialize)]
@@ -44,22 +43,10 @@ pub struct RecordStatus {
     pub watch_calls: u64,
 }
 
-fn count_asleep_for_parent() -> usize {
-    let Ok(val) = vx::json(&["machine", "list"]) else {
-        return 0;
-    };
-    val.as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter(|m| {
-                    matches!(
-                        m.get("phase").and_then(|p| p.as_str()),
-                        Some("hibernated") | Some("stopped")
-                    )
-                })
-                .count()
-        })
-        .unwrap_or(0)
+/// Machines that sleep, of every family: what lies under a sleeping one, virtax does not say.
+pub fn count_asleep() -> anyhow::Result<usize> {
+    let machines = vx::list(&["machine", "list"], "machines")?;
+    Ok(machines.iter().filter(|one| one["phase"] == "hibernated").count())
 }
 
 fn read_watch_calls(id: &str) -> u64 {
@@ -75,97 +62,101 @@ fn read_watch_calls(id: &str) -> u64 {
         .unwrap_or(0)
 }
 
-fn matches_bytes(control: &Control, region: &str, record: &Record, use_new: bool, only_door: bool) -> anyhow::Result<bool> {
-    for edit in &record.edits {
-        if only_door && !edit.layer.ends_with(".door") {
-            continue;
-        }
+/// Whether the machine reads these bytes of each edit: the new ones, or the old ones.
+fn reads<'a>(
+    control: &Control,
+    region: &str,
+    edits: impl IntoIterator<Item = &'a PageEdit>,
+    new: bool,
+) -> anyhow::Result<bool> {
+    for edit in edits {
         let page = host::page(control, region, edit.page)?;
-        let expected = if use_new { &edit.new } else { &edit.old };
+        let expected = if new { &edit.new } else { &edit.old };
         let start = edit.offset as usize;
-        let end = start + expected.len();
-        if end > 4096 || &page[start..end] != expected.as_slice() {
+        if page.get(start..start + expected.len()) != Some(expected.as_slice()) {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-/// Inspect the actual live byte state of every running relative for each record.
-pub fn inspect(
+fn doors(record: &Record) -> impl Iterator<Item = &PageEdit> {
+    record.edits.iter().filter(|edit| is_door(edit))
+}
+
+/// Whether `machine` should have `record`: it is chosen, and for all that this one rests on, too.
+pub fn should_have(records: &[Record], record: &Record, machine: &str) -> bool {
+    plan::chosen(&record.clone().into(), machine)
+        && record.rests_on.iter().all(|id| {
+            records.iter().find(|one| one.id == *id).is_some_and(|lower| should_have(records, lower, machine))
+        })
+}
+
+/// What the machine's bytes say of `record`: the keys of [`StatusCounts`].
+fn state(
     control: &Control,
     records: &[Record],
-    filter_id: Option<&str>,
-) -> anyhow::Result<Vec<RecordStatus>> {
-    let machines = host::machines()?;
-    let asleep = count_asleep_for_parent();
-
-    let mut sorted: Vec<&Record> = records
+    record: &Record,
+    machine: &str,
+    region: &host::Region,
+) -> anyhow::Result<&'static str> {
+    let wanted = should_have(records, record, machine);
+    if reads(control, &region.name, &record.edits, true)? {
+        return Ok(if wanted { "has_it" } else { "going_out" });
+    }
+    let same_function = records
         .iter()
-        .filter(|r| filter_id.is_none_or(|id| r.id == id))
-        .collect();
-    sorted.sort_by_key(|r| (r.order, r.id.clone()));
+        .filter(|one| one.id != record.id && one.parent == record.parent && one.function.name == record.function.name);
+    let mut has_earlier = false;
+    for other in same_function {
+        if reads(control, &region.name, doors(other), true)? {
+            if other.order > record.order {
+                return Ok("has_other");
+            }
+            has_earlier = true;
+        }
+    }
+    // Without this one a machine has the original's door bytes, or those of the version this one replaces.
+    if !has_earlier && !reads(control, &region.name, doors(record), false)? {
+        return Ok("not_known");
+    }
+    let in_chain = record.layers.last().is_some_and(|door| region.under.contains(door));
+    Ok(match (wanted, in_chain) {
+        (true, true) => "own_copy",
+        (true, false) => "waiting",
+        (false, _) => "not_chosen",
+    })
+}
+
+/// Reads from every running relative's memory what it has of each record, or of the one with `only`. `records` must be
+/// all there are.
+pub fn inspect(control: &Control, records: &[Record], only: Option<&str>) -> anyhow::Result<Vec<RecordStatus>> {
+    let machines = host::machines()?;
+    let mut sorted: Vec<&Record> = records.iter().filter(|one| only.is_none_or(|id| one.id == id)).collect();
+    sorted.sort_by_key(|one| (one.order, one.id.clone()));
 
     let mut out = Vec::new();
     for rec in sorted {
-        let mut counts = StatusCounts {
-            asleep,
-            ..Default::default()
-        };
+        let mut counts = StatusCounts::default();
         let mut states = Vec::new();
-        let mut running = 0usize;
-
-        for (machine_id, region) in &machines {
-            if !region.under.iter().any(|l| l == &rec.parent) {
+        for (id, region) in &machines {
+            if !region.under.contains(&rec.parent) {
                 continue;
             }
-            running += 1;
-            let imp = rec.clone().into();
-            let chosen = plan::chosen(&imp, machine_id);
-            let door_layer = format!("kin-{}.door", rec.id);
-            let has_door_in_chain = region.under.iter().any(|l| l == &door_layer);
-
-            let has_later_same_fn = records.iter().any(|other| {
-                other.parent == rec.parent
-                    && other.function.name == rec.function.name
-                    && other.order > rec.order
-                    && matches_bytes(control, &region.name, other, true, true).unwrap_or(false)
-            });
-
-            let state = if has_later_same_fn {
-                counts.has_other += 1;
-                "has_other"
-            } else if matches_bytes(control, &region.name, rec, true, false).unwrap_or(false) {
-                if chosen {
-                    counts.has_it += 1;
-                    "has_it"
-                } else {
-                    counts.going_out += 1;
-                    "going_out"
-                }
-            } else if matches_bytes(control, &region.name, rec, false, true).unwrap_or(false) {
-                if chosen {
-                    if has_door_in_chain {
-                        counts.own_copy += 1;
-                        "own_copy"
-                    } else {
-                        counts.waiting += 1;
-                        "waiting"
-                    }
-                } else {
-                    counts.not_chosen += 1;
-                    "not_chosen"
-                }
-            } else {
-                counts.not_known += 1;
-                "not_known"
-            };
-
-            states.push(MachineState {
-                id: machine_id.clone(),
-                state: state.to_string(),
-            });
+            // A machine that ends while it is looked at has no bytes to read.
+            let Ok(state) = state(control, records, rec, id, region) else { continue };
+            match state {
+                "has_it" => counts.has_it += 1,
+                "going_out" => counts.going_out += 1,
+                "waiting" => counts.waiting += 1,
+                "own_copy" => counts.own_copy += 1,
+                "not_chosen" => counts.not_chosen += 1,
+                "has_other" => counts.has_other += 1,
+                _ => counts.not_known += 1,
+            }
+            states.push(MachineState { id: id.clone(), state: state.to_string() });
         }
+        let running = machines.values().filter(|region| region.under.contains(&rec.parent)).count();
 
         let sum = counts.has_it
             + counts.going_out
@@ -205,7 +196,7 @@ pub fn format(entries: &[RecordStatus]) -> String {
             s.author
         ));
         lines.push(format!(
-            "  has it {}   going out {}   waiting {}   own copy {}   not chosen {}   has other {}   not known {}   asleep {}",
+            "  has it {}   going out {}   waiting {}   own copy {}   not chosen {}   has other {}   not known {}   asleep {} (of any family)",
             s.counts.has_it,
             s.counts.going_out,
             s.counts.waiting,
@@ -234,68 +225,40 @@ pub fn format(entries: &[RecordStatus]) -> String {
     lines.join("\n")
 }
 
-/// Repair running machines whose private copy shadows our layer, using VMM `Mend`.
-/// When `revert` is true (after withdraw), restores original bytes on door edits.
-pub async fn fix(
-    control: &Control,
-    record: &Record,
-    revert: bool,
-) -> anyhow::Result<Vec<(String, bool)>> {
-    let statuses = inspect(control, std::slice::from_ref(record), Some(&record.id))?;
-    let Some(st) = statuses.first() else {
-        return Ok(Vec::new());
-    };
+/// Brings running machines whose own copy of a page hides the layers to what the records want, through `Mend` of their
+/// vmm, which checks every old byte first. Gives each machine, and whether it was done.
+pub async fn fix(control: &Control, records: &[Record], id: &str) -> anyhow::Result<Vec<(String, bool)>> {
+    let record = records.iter().find(|one| one.id == id).with_context(|| format!("unknown improvement id: {id}"))?;
+    let found = inspect(control, records, Some(id))?;
     let machines = host::machines()?;
-    let sockets: BTreeMap<String, std::path::PathBuf> = host::sockets().await?;
+    let sockets = host::sockets().await?;
     let mut results = Vec::new();
 
-    let targets: Vec<&MachineState> = st
-        .machines
-        .iter()
-        .filter(|m| {
-            if revert {
-                m.state == "going_out" || m.state == "has_it"
-            } else {
-                m.state == "own_copy"
+    for machine in found.iter().flat_map(|one| &one.machines) {
+        let (Some(region), Some(socket)) = (machines.get(&machine.id), sockets.get(&machine.id)) else { continue };
+        let in_chain = record.layers.last().is_some_and(|door| region.under.contains(door));
+        // While the door's layer is in the chain it is the worker that takes it out.
+        let new = match machine.state.as_str() {
+            "own_copy" => true,
+            "going_out" if !in_chain => false,
+            _ => continue,
+        };
+        let mut changes = Vec::new();
+        for edit in record.edits.iter().filter(|edit| new || is_door(edit)) {
+            if !reads(control, &region.name, [edit], new)? {
+                let (old, new) = if new { (&edit.old, &edit.new) } else { (&edit.new, &edit.old) };
+                changes.push(mend_request::Change {
+                    at: edit.page * 4096 + u64::from(edit.offset),
+                    old: old.clone(),
+                    new: new.clone(),
+                });
             }
-        })
-        .collect();
-
-    for m in targets {
-        let Some(region) = machines.get(&m.id) else { continue };
-        let Some(sock) = sockets.get(&m.id) else { continue };
-
-        let changes: Vec<mend_request::Change> = record
-            .edits
-            .iter()
-            .filter(|e| !revert || e.layer.ends_with(".door"))
-            .filter(|e| {
-                let Ok(page) = host::page(control, &region.name, e.page) else {
-                    return false;
-                };
-                let expected = if revert { &e.new } else { &e.old };
-                let start = e.offset as usize;
-                let end = start + expected.len();
-                end <= 4096 && &page[start..end] == expected.as_slice()
-            })
-            .map(|e| mend_request::Change {
-                at: e.page * 4096 + u64::from(e.offset),
-                old: if revert { e.new.clone() } else { e.old.clone() },
-                new: if revert { e.old.clone() } else { e.new.clone() },
-            })
-            .collect();
-
-        if changes.is_empty() {
-            continue;
         }
-
-        let resp = host::orders(sock)
+        let answer = host::orders(socket)
             .mend(MendRequest { changes })
             .await
-            .with_context(|| format!("calling Mend on {}", m.id))?
-            .into_inner();
-        results.push((m.id.clone(), resp.done));
+            .with_context(|| format!("mending {}", machine.id))?;
+        results.push((machine.id.clone(), answer.into_inner().done));
     }
-
     Ok(results)
 }

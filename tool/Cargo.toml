@@ -12,6 +12,7 @@ kinship-plan.workspace = true
 kinship-twin.workspace = true
 object = { version = "0.40", default-features = false, features = ["read_core", "elf", "std"] }
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info"] }
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
