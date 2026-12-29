@@ -1,10 +1,11 @@
 //! Which shared layers a machine should have under it, given the improvements that are wanted.
 //!
 //! Layers are whole pages. So when two improvements change the same page, the higher one hides the lower one there.
-//! Three rules keep that safe:
+//! Four rules keep that safe:
 //! 1. Every layer is made over all the code layers below it, also those of withdrawn improvements ([`below`]).
 //! 2. A code layer never leaves a running machine: a thread may be inside it. Only the door is taken out.
-//! 3. An improvement whose pages hold another one's door rests on it, and goes when that one goes ([`rests_on`]).
+//! 3. Who has an improvement has all the code layers below it, too.
+//! 4. An improvement whose pages hold another one's door rests on it, and goes when that one goes ([`rests_on`]).
 
 /// One improvement: a better version of one function, for every machine that has `parent` under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +46,17 @@ pub fn below(under: &[String], improvements: &[Improvement], replaces: Option<&s
     lay(under, improvements, |one| one.share > 0 && Some(one.id.as_str()) != replaces, |_| true)
 }
 
+/// The improvements whose layers were made over the code of `one`.
+fn needs_code_of<'a>(one: &Improvement, improvements: &'a [Improvement]) -> impl Iterator<Item = &'a str> {
+    improvements.iter().filter(|higher| higher.parent == one.parent && higher.order > one.order).map(|higher| higher.id.as_str())
+}
+
+/// Every layer that must be at hand before a machine is given `one`: its own, and the code it was made over.
+pub fn needs<'a>(one: &'a Improvement, improvements: &'a [Improvement]) -> impl Iterator<Item = &'a String> {
+    let lower = improvements.iter().filter(|lower| lower.parent == one.parent && lower.order < one.order);
+    lower.flat_map(|lower| lower.layers.split_last().map_or(&[][..], |(_, code)| code)).chain(&one.layers)
+}
+
 fn lay(
     under: &[String],
     improvements: &[Improvement],
@@ -66,7 +78,9 @@ fn lay(
         for one in sorted.iter().filter(|one| one.parent == *layer) {
             let Some((door, code)) = one.layers.split_last() else { continue };
             let is_open = open.contains(&one.id.as_str());
-            wanted.extend(code.iter().filter(|layer| is_open || keeps(layer)).cloned());
+            // A higher one was made over this one's code, and its door may lead over a stepping stone in there.
+            let needed = is_open || needs_code_of(one, improvements).any(|higher| open.contains(&higher));
+            wanted.extend(code.iter().filter(|layer| needed || keeps(layer)).cloned());
             wanted.extend(is_open.then(|| door.clone()));
         }
     }
@@ -167,9 +181,17 @@ mod tests {
         assert_eq!(wanted(&start, "m1", &[second(100, &[]), faster(100)]), both);
         assert_eq!(wanted(&both, "m1", &[faster(0), second(100, &[])]), names(&["base", "code", "code2", "door2", "point"]));
         let only_second = wanted(&start, "m1", &[faster(0), second(100, &[])]);
-        assert_eq!(only_second, names(&["base", "code2", "door2", "point"]));
+        assert_eq!(only_second, names(&["base", "code", "code2", "door2", "point"]));
         let insert = |layer: &str, above: &str| Step::Insert { layer: layer.into(), above: above.into() };
-        assert_eq!(steps(&only_second, &both), vec![insert("code", "base"), insert("door", "code")]);
+        assert_eq!(steps(&only_second, &both), vec![insert("door", "code")]);
+    }
+
+    #[test]
+    fn who_gets_an_improvement_gets_the_code_below_it_which_has_the_stepping_stones() {
+        let never_had_the_first = wanted(&names(&["base", "point"]), "m1", &[faster(0), second(100, &[])]);
+        assert_eq!(never_had_the_first, names(&["base", "code", "code2", "door2", "point"]));
+        assert_eq!(needs(&second(100, &[]), &[faster(0), second(100, &[])]).collect::<Vec<_>>(), ["code", "code2", "door2"]);
+        assert_eq!(needs(&faster(100), &[faster(100), second(100, &[])]).collect::<Vec<_>>(), ["code", "door"]);
     }
 
     #[test]

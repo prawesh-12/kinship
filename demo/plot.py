@@ -27,9 +27,10 @@ def steps(most):
     raise SystemExit("nothing to draw")
 
 
-def frame(title, under, ticks, unit):
+def frame(title, under, ticks):
     """The surface, the title, and a grid with its values. Also gives where a value lies."""
     top = ticks[-1]
+    digits = 1 if ticks[1] < 1 else 0
 
     def at(value):
         return HEIGHT - BOTTOM - value / top * (HEIGHT - TOP - BOTTOM)
@@ -37,7 +38,7 @@ def frame(title, under, ticks, unit):
     parts = [f'<rect width="{WIDTH}" height="{HEIGHT}" fill="{SURFACE}"/>', text(24, 34, title, 20, INK, weight="600"), text(24, 58, under)]
     for tick in ticks:
         parts.append(f'<line x1="{LEFT}" x2="{WIDTH - RIGHT}" y1="{at(tick):.1f}" y2="{at(tick):.1f}" stroke="{GRID}"/>')
-        parts.append(text(LEFT - 10, at(tick) + 5, f"{tick:,.0f}{unit if tick == top else ''}", 14, anchor="end"))
+        parts.append(text(LEFT - 10, at(tick) + 5, f"{tick:,.{digits}f}", 14, anchor="end"))
     return parts, at
 
 
@@ -56,7 +57,7 @@ def work(timeline, path):
     parts, y = frame(
         f"{len(forks)} running machines get a faster function at once",
         "What each machine unzips, in MB/s. One line is one machine. None was restarted.",
-        steps(max(point[2] for point in points)), "",
+        steps(max(point[2] for point in points)),
     )
 
     def x(seconds):
@@ -79,8 +80,8 @@ def bars(delivery, restart, path):
              ("New machines from a new point", ORANGE, [restart[count]["made_s"]["middle"] for count in counts])]
     parts, y = frame(
         "Until the last machine has the faster function",
-        "Seconds, the middle of 5 runs. New machines also lose what the old ones had in memory.",
-        steps(max(value for _, _, values in kinds for value in values)), "",
+        "Seconds, the middle of 5 runs. New machines lose the work of the old ones.",
+        steps(max(value for _, _, values in kinds for value in values)),
     )
     wide = (WIDTH - LEFT - RIGHT) / len(counts)
     for place, count in enumerate(counts):
@@ -94,9 +95,9 @@ def bars(delivery, restart, path):
             outside = left - 6 if left < middle - 1 else left + 30
             parts.append(text(outside, top + 5, f"{values[place]:.1f}", 15, INK, "end" if left < middle - 1 else "start"))
     for place, (words, color, _) in enumerate(kinds):
-        parts.append(f'<rect x="{WIDTH - 300}" y="{24 + 22 * place}" width="12" height="12" rx="3" fill="{color}"/>')
-        parts.append(text(WIDTH - 280, 35 + 22 * place, words, 14))
-    save(path, parts, "Seconds until 5 and 10 machines have the faster function, by Kinship and by making new machines")
+        parts.append(f'<rect x="{WIDTH - 260}" y="{24 + 22 * place}" width="12" height="12" rx="3" fill="{color}"/>')
+        parts.append(text(WIDTH - 240, 35 + 22 * place, words, 14))
+    save(path, parts, "Seconds until 5, and 10, machines have the faster function, by Kinship and by making new machines")
 
 
 def main():

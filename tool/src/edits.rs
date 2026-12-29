@@ -14,8 +14,18 @@ pub fn short_id(function: &str, number: u64) -> String {
     format!("{prefix}-{number}")
 }
 
-/// Produce `(code_edit, door_edits)` targeting `kin-<id>.code` and `kin-<id>.door`.
-pub fn edits(place: &Place, new_code: &[u8], id: &str) -> anyhow::Result<(PageEdit, Vec<PageEdit>)> {
+/// All bytes that a new version changes, by layer.
+pub struct Edits {
+    /// The new code, in the layer `kin-<id>.code`.
+    pub code: PageEdit,
+    /// The stepping stones, in the same layer: laid with the first improvement of the entry's page.
+    pub stones: Vec<PageEdit>,
+    /// The door, in the layer `kin-<id>.door`.
+    pub doors: Vec<PageEdit>,
+}
+
+/// The edits that put `new_code` into use at `place`.
+pub fn edits(place: &Place, new_code: &[u8], id: &str) -> anyhow::Result<Edits> {
     let length = new_code.len();
     let free = door::room(&place.code, place.end, length + LOOP_ROOM).with_context(|| {
         let from = door::room(&place.code, place.end, 1).unwrap_or(place.code.len());
@@ -28,38 +38,20 @@ pub fn edits(place: &Place, new_code: &[u8], id: &str) -> anyhow::Result<(PageEd
         "entry and free place share an offset page unexpectedly"
     );
 
-    let (code_ed, door_eds) =
-        door::redirect(&place.code, place.entry, free, new_code).map_err(|why| anyhow!("{why:?}"))?;
+    let stones = if place.first { door::stones(&place.code, &place.doorable) } else { Vec::new() };
+    let laid = door::with(&place.code, &stones);
+    let (code, doors) = door::redirect(&laid, place.entry, free, new_code).map_err(|why| anyhow!("{why:?}"))?;
 
-    let to_page = |at: usize| -> u64 {
-        if at / 4096 == place.entry / 4096 {
-            place.entry_page
-        } else {
-            place.free_page
-        }
+    let in_layer = |edit: door::Edit, kind: &str| PageEdit {
+        layer: format!("kin-{id}.{kind}"),
+        page: if edit.at / 4096 == place.entry / 4096 { place.entry_page } else { place.free_page },
+        offset: (edit.at % 4096) as u32,
+        old: edit.old,
+        new: edit.new,
     };
-
-    let code_layer = format!("kin-{id}.code");
-    let door_layer = format!("kin-{id}.door");
-
-    let code_page_edit = PageEdit {
-        layer: code_layer,
-        page: to_page(code_ed.at),
-        offset: (code_ed.at % 4096) as u32,
-        old: code_ed.old,
-        new: code_ed.new,
-    };
-
-    let door_page_edits = door_eds
-        .into_iter()
-        .map(|d| PageEdit {
-            layer: door_layer.clone(),
-            page: to_page(d.at),
-            offset: (d.at % 4096) as u32,
-            old: d.old,
-            new: d.new,
-        })
-        .collect();
-
-    Ok((code_page_edit, door_page_edits))
+    Ok(Edits {
+        code: in_layer(code, "code"),
+        stones: stones.into_iter().map(|stone| in_layer(stone, "code")).collect(),
+        doors: doors.into_iter().map(|door| in_layer(door, "door")).collect(),
+    })
 }

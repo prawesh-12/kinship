@@ -95,6 +95,6 @@ frozen_disk() {
 }
 
 remove() {
-    vx machine stop "$1" --wait > /dev/null 2>&1
+    vx machine stop "$1" --force --wait > /dev/null 2>&1
     vx machine remove "$1" --disks all > /dev/null 2>&1
 }

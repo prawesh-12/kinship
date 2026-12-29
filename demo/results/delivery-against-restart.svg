@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480" font-family="system-ui, sans-serif" role="img"><title>Seconds until 5, and 10, machines have the faster function, by Kinship and by making new machines</title><rect width="960" height="480" fill="#ffffff"/>
+<text x="24.0" y="34.0" font-size="20" fill="#191919" text-anchor="start" font-weight="600">Until the last machine has the faster function</text>
+<text x="24.0" y="58.0" font-size="15" fill="#666666" text-anchor="start" font-weight="400">Seconds, the middle of 5 runs. New machines lose the work of the old ones.</text>
+<line x1="76" x2="920" y1="424.0" y2="424.0" stroke="#e4e4e4"/>
+<text x="66.0" y="429.0" font-size="14" fill="#666666" text-anchor="end" font-weight="400">0.0</text>
+<line x1="76" x2="920" y1="310.7" y2="310.7" stroke="#e4e4e4"/>
+<text x="66.0" y="315.7" font-size="14" fill="#666666" text-anchor="end" font-weight="400">0.5</text>
+<line x1="76" x2="920" y1="197.3" y2="197.3" stroke="#e4e4e4"/>
+<text x="66.0" y="202.3" font-size="14" fill="#666666" text-anchor="end" font-weight="400">1.0</text>
+<line x1="76" x2="920" y1="84.0" y2="84.0" stroke="#e4e4e4"/>
+<text x="66.0" y="89.0" font-size="14" fill="#666666" text-anchor="end" font-weight="400">1.5</text>
+<text x="287.0" y="448.0" font-size="15" fill="#191919" text-anchor="middle" font-weight="400">5 machines</text>
+<path d="M262.0 424.0V405.1q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V424.0z" fill="#257de0"/>
+<text x="256.0" y="406.1" font-size="15" fill="#191919" text-anchor="end" font-weight="400">0.1</text>
+<path d="M288.0 424.0V324.9q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V424.0z" fill="#f47230"/>
+<text x="318.0" y="325.9" font-size="15" fill="#191919" text-anchor="start" font-weight="400">0.5</text>
+<text x="709.0" y="448.0" font-size="15" fill="#191919" text-anchor="middle" font-weight="400">10 machines</text>
+<path d="M684.0 424.0V405.1q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V424.0z" fill="#257de0"/>
+<text x="678.0" y="406.1" font-size="15" fill="#191919" text-anchor="end" font-weight="400">0.1</text>
+<path d="M710.0 424.0V193.4q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V424.0z" fill="#f47230"/>
+<text x="740.0" y="194.4" font-size="15" fill="#191919" text-anchor="start" font-weight="400">1.0</text>
+<rect x="700" y="24" width="12" height="12" rx="3" fill="#257de0"/>
+<text x="720.0" y="35.0" font-size="14" fill="#666666" text-anchor="start" font-weight="400">Kinship, into running machines</text>
+<rect x="700" y="46" width="12" height="12" rx="3" fill="#f47230"/>
+<text x="720.0" y="57.0" font-size="14" fill="#666666" text-anchor="start" font-weight="400">New machines from a new point</text></svg>

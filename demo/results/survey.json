@@ -1,0 +1,42 @@
+[
+  {
+    "file": "libz.so.1",
+    "total_functions": 88,
+    "can_have_door": 70,
+    "judgeable_estimate": 33,
+    "worth_it": 14,
+    "room_bytes": 1920
+  },
+  {
+    "file": "libc.so.6",
+    "total_functions": 2325,
+    "can_have_door": 1804,
+    "judgeable_estimate": 462,
+    "worth_it": 83,
+    "room_bytes": 1632
+  },
+  {
+    "file": "libcrypto.so.3",
+    "total_functions": 5859,
+    "can_have_door": 5233,
+    "judgeable_estimate": 1459,
+    "worth_it": 46,
+    "room_bytes": 3104
+  },
+  {
+    "file": "libzstd.so.1",
+    "total_functions": 187,
+    "can_have_door": 161,
+    "judgeable_estimate": 41,
+    "worth_it": 2,
+    "room_bytes": 2720
+  },
+  {
+    "file": "liblzma.so.5",
+    "total_functions": 114,
+    "can_have_door": 96,
+    "judgeable_estimate": 28,
+    "worth_it": 2,
+    "room_bytes": 1536
+  }
+]

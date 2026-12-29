@@ -1,5 +1,7 @@
 //! Locate a function's physical entry page, free room page, and shared parent layer.
 
+use std::collections::BTreeSet;
+
 use anyhow::{Context, bail, ensure};
 use kinship_plan::plan;
 use kinship_plan::record::{Function as RecFunction, Record};
@@ -8,6 +10,7 @@ use virtax_host_module::Control;
 
 use crate::atlas;
 use crate::capture::is_door;
+use crate::cycle;
 use crate::host;
 use crate::layers;
 use crate::library::{Card, Library};
@@ -33,6 +36,11 @@ pub struct Place {
     /// Where the library's code ends, and that of every improvement so far.
     pub end: usize,
     pub family_count: usize,
+    /// Whether no improvement has changed the entry's page yet.
+    pub first: bool,
+    /// The entries in that page of all functions with a card: those that may get a door one day.
+    #[serde(skip_serializing)]
+    pub doorable: Vec<usize>,
 }
 
 impl Place {
@@ -131,7 +139,7 @@ async fn find_in(
 
     // Where no improvement changed anything, the pages must be the library's, and the machine's own what its family has.
     let changed = |page: u64, offset: usize| {
-        of_parent.iter().flat_map(|one| &one.edits).any(|edit| {
+        of_parent.iter().flat_map(|one| one.edits.iter().chain(&one.stones)).any(|edit| {
             let start = edit.offset as usize;
             edit.page == page && (start..start + edit.new.len()).contains(&offset)
         })
@@ -159,7 +167,16 @@ async fn find_in(
         .map(|edit| free_start + edit.offset as usize + edit.new.len())
         .fold(end, usize::max);
 
+    let same_page = |other: &usize| other / 4096 == entry / 4096;
+    let doorable = cards(card)?
+        .iter()
+        .filter_map(|name| lib.function(name).ok())
+        .map(|function| (function.address - lib.code.address) as usize)
+        .filter(same_page)
+        .collect();
     Ok(Place {
+        first: !of_parent.iter().flat_map(|one| &one.edits).any(|edit| edit.page == entry_page),
+        doorable,
         function: RecFunction { file: card.file.clone(), name: card.name.clone(), build_id: lib.build_id },
         machine: machine.to_string(),
         entry_page,
@@ -173,6 +190,17 @@ async fn find_in(
         entry,
         end,
     })
+}
+
+/// The names of all functions that have a card for the library of `card`, and its own.
+fn cards(card: &Card) -> anyhow::Result<BTreeSet<String>> {
+    let mut names = BTreeSet::from([card.name.clone()]);
+    for (_, other) in cycle::all_cards()? {
+        if other.file == card.file {
+            names.insert(other.name);
+        }
+    }
+    Ok(names)
 }
 
 /// The place in `chain` of the highest layer that has one of `pages`.

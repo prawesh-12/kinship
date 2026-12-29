@@ -18,20 +18,25 @@ pub fn functions() -> PathBuf {
     home.join("functions")
 }
 
-/// The card for a line of `top`, of a library whose file may have a longer name than its card says.
-fn card_for(line: &TopLine) -> anyhow::Result<Option<(PathBuf, Card)>> {
-    let Some(name) = &line.function else { return Ok(None) };
+/// Every card there is, with its path. One that cannot be read is an error: a function without a card gets no door.
+pub fn all_cards() -> anyhow::Result<Vec<(PathBuf, Card)>> {
     let all = functions();
+    let mut cards = Vec::new();
     for library in std::fs::read_dir(&all).with_context(|| format!("reading {}", all.display()))? {
-        let path = library?.path().join(name).join("card.json");
-        if path.is_file() {
-            let card = Card::load(&path)?;
-            if card.is_file(&line.file) {
-                return Ok(Some((path, card)));
+        for function in std::fs::read_dir(library?.path())? {
+            let path = function?.path().join("card.json");
+            if path.is_file() {
+                let card = Card::load(&path)?;
+                cards.push((path, card));
             }
         }
     }
-    Ok(None)
+    Ok(cards)
+}
+
+/// The card for a line of `top`, of a library whose file may have a longer name than its card says.
+fn card_for(line: &TopLine) -> anyhow::Result<Option<(PathBuf, Card)>> {
+    Ok(all_cards()?.into_iter().find(|(_, card)| Some(&card.name) == line.function.as_ref() && card.is_file(&line.file)))
 }
 
 /// Up to `rounds` improvements, each of the function that is hottest by then. Gives how many there were.

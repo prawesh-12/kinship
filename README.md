@@ -1,6 +1,6 @@
 # Kinship
 
-**Hundreds of virtual machines get a faster function at once, while they run. Nothing is restarted, and the change can be taken back in one command.**
+**All machines of a family get a faster function at once, while they run. Nothing is restarted, and one command takes it back.**
 
 ![What each running machine unzips over time, rising as the improvement arrives](demo/results/work-over-time.svg)
 
@@ -8,7 +8,7 @@
 
 Machines forked from one parent run the same code from the same shared memory. Kinship watches where such a family spends its time, and picks the hottest library function. It asks a model, or anyone, for a faster version in C. It does not trust the answer: each version runs beside the original, on real calls, in copies of a live machine. A version that behaves the same goes into the shared memory, first for one machine, then for all.
 
-@@EXAMPLE@@
+In our lab the family unzips data all day. `kinship cycle` found `adler32_z` in zlib, had Claude write a new one, and gave it to every machine. Then it looked again, found `crc32_z`, and did the same. Nobody touched it. Afterwards each machine unzipped 6.1 GB/s in place of 2.4. [What it said on the way](demo/results/cycle.jsonl).
 
 ## Why only virtax can do this
 
@@ -42,9 +42,11 @@ flowchart TB
 
 **Putting a layer into a running machine.** The host module gets two new operations. `insert` puts a frozen layer into the stack below a running machine, right above a given one. `take_out` removes it. The module then drops the machine's mappings of just the pages that changed, so the next access finds the new page. The processor never sees half a page.
 
-**The door.** We build two layers. The *code layer* has one page: the library's last code page, with the new function in the unused bytes behind the library's code. The *door layer* has one page too: the page of the original function, whose first instruction (`endbr64`, which does nothing there) becomes a jump to the new code. The code goes in first. Only the door is ever taken out, since a thread may still be inside the new code.
+**The door.** We build two layers. The *code layer* has the library's last code page, with the new function in the unused bytes behind the library's code. The *door layer* has the page of the original function, whose first instruction (`endbr64`, which does nothing there) becomes a jump to the new code. The code goes in first. Only the door is ever taken out, since a thread may still be inside the new code.
 
-**Delivery.** One JSON record says which layers belong above which parent, and which share of the machines gets them. The worker reads the records on every look at a machine. A running machine is changed as it runs. A sleeping one gets the layers when its memory is made again. A new fork has them from birth. Which machines are in the first 5% follows from their id alone, so nothing has to be remembered.
+That first instruction has four bytes, too few for a long jump. So it jumps to the filler right before the function, and the long jump is there. A thread that stands between the two when the door is taken out finds a no-operation, and runs on into the original function. Where that filler is too short, we use one before another function, and put a stepping stone in it for good: a jump back into the original's body. Our first design had no stones. The load test crashed one machine after 974 removals, and that is how we learned it.
+
+**Delivery.** One JSON record says which layers belong above which parent, and which share of the machines gets them. The worker looks at its machines as soon as a record changes. A running machine is changed as it runs. A sleeping one gets the layers when its memory is made again. A new fork has them from birth. Which machines are in the first 5% follows from their id alone, so nothing has to be remembered.
 
 **Holding a live machine and its twins.** A *scout* is a fork with no way out to the network. A hardware breakpoint stops it at the function's first instruction. We take its registers, and run that one call three times in tiny KVM machines of our own: the original twice, then the new version. Their memory comes from the held scout page by page, when it is first used. Then we compare the result, the registers that must be kept, and every byte the program could see. The original against itself must never differ. If it does, or if a call cannot finish in a twin, the answer is "cannot be judged", which is not "accepted".
 
@@ -74,7 +76,23 @@ This repository is the rest, and lies in the folder `kinship/` of that branch.
 
 ## Numbers
 
-@@NUMBERS@@
+Measured on 29 December 2026 in a VM with 6 processors, on a laptop (Intel i5-12450H), with 10 forks of 512 MB. Machines inside a VM are slower than on a server.
+
+| What | Number |
+|---|---|
+| `adler32`, as Python calls it | 3.1 to 10.0 GB/s |
+| `crc32` | 4.3 to 10.1 GB/s |
+| Unzipping | 2.4 to 6.1 GB/s |
+| From the record to the last of 10 running machines | 0.10 s, at worst 0.15 s |
+| Back again | 0.18 s, at worst 0.19 s |
+| The other way: 10 new forks of a new point | 1.0 s, at worst 6.4 s, and the old ones' work is lost |
+| Longest pause a program saw, in 25 s | 14 ms with 180 changes, 0.8 ms without any |
+| What watching costs (`top` at 100 samples a second) | 2 to 4% while it runs |
+| How long a scout stands still for one judged call | 44 ms |
+
+We gain nothing in memory worth telling: 16 KB for both functions, and not for each machine.
+
+The lines in the picture sometimes step down by a third. We think that is the laptop, whose processors are not all equally fast.
 
 The whole table is [demo/results/table.md](demo/results/table.md). `demo/measure.py` makes every number in it.
 
@@ -82,7 +100,12 @@ The whole table is [demo/results/table.md](demo/results/table.md). `demo/measure
 
 ## How do we know it is right?
 
-@@RIGHT@@
+- **Old against old: 0 of 6,740 calls differed.** Each judged call runs the original twice.
+- **Wrong versions are caught.** Three were made by hand. `wrong-late` and `wrong-tail` fell within 7 calls, every time. `wrong-final` is wrong in about 1 call of 100: @@FINAL@@
+- **One was given out on purpose.** We forced `wrong-final` past the judge to every machine. `watch` found it in its first round and took it back by itself. A rollout of another wrong one stopped at its first machine.
+- **Every way to come to an improvement was tried:** running, asleep, a new fork of the old point, a fork of an improved fork, after a restart of the worker, and the withdrawal in each case.
+- **Load test:** @@LOAD@@
+- **Outside of live calls,** a fuzzer ran Claude's two versions against zlib, with pages that cannot be read on both sides of the buffer: 2.3 and 4.5 million calls, all the same. It found nothing the judge had missed.
 
 **What this does not prove.** A judge that looks at real calls says nothing about a call that never came. It is evidence, not a proof. That is why judging goes on after 100%, on fresh points of running machines, and why taking a version back takes seconds.
 
@@ -91,7 +114,7 @@ The whole table is [demo/results/table.md](demo/results/table.md). `demo/measure
 - x86-64 only, and machines of at most 3 GiB.
 - The function must be exported by a shared library, begin with `endbr64`, be repeatable, and return an integer. No floating point.
 - All improvements of a library share the unused bytes at the end of its code: 1,894 in Ubuntu's libz. What was given out once keeps its place.
-- @@SURVEY@@
+- Few functions fit. Of 8,573 exported functions in libz, libc, libcrypto, libzstd and liblzma, 7,364 can have a door, 2,023 could be judged, and 147 are also long enough to be worth it. A program's own code has no exported functions at all.
 - The library's pages must be pinned in the parent (`mlock`), and Linux's compaction of pinned pages switched off. `demo/parent.sh` does both.
 - A machine that boots again from its disk leaves the family, and has the old function.
 - A program that writes to the library's file in place would write the door to its disk. Package managers write a new file instead.

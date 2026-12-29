@@ -281,7 +281,7 @@ pub async fn fresh(parent: &str, not: Option<&str>) -> anyhow::Result<(Scout, Op
 
 /// Stop and remove a scout machine and its disk. Never fails loudly: it is called on every way out.
 pub fn remove(machine: &str) {
-    let _ = vx::bytes(&["machine", "stop", machine, "--wait"]);
+    let _ = vx::bytes(&["machine", "stop", machine, "--force", "--wait"]);
     if let Err(why) = vx::bytes(&["machine", "remove", machine, "--disks", "all"]) {
         eprintln!("scout {machine} is left behind, kinship scouts --remove takes it away: {why:#}");
     }

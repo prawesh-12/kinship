@@ -170,7 +170,9 @@ fn door_for(library: &Library, function: &Function) -> Improve {
     }
     let Ok(code) = library.segment_bytes() else { return Improve::NoDoor("its code cannot be read".into()) };
     let Some(free) = door::room(&code, library.code.size as usize, 64) else { return Improve::NoDoor("NoRoom".into()) };
-    match door::redirect(&code, (function.address - library.code.address) as usize, free, &[0xc3; 64]) {
+    let entry = (function.address - library.code.address) as usize;
+    let laid = door::with(&code, &door::stones(&code, &[entry]));
+    match door::redirect(&laid, entry, free, &[0xc3; 64]) {
         Ok(_) => Improve::CanHaveADoor,
         Err(why) => Improve::NoDoor(format!("{why:?}")),
     }

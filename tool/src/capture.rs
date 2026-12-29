@@ -192,7 +192,7 @@ impl Candidate {
     /// New code from a file, put where `apply` would put it.
     pub fn new(place: &Place, file: &Path) -> anyhow::Result<Self> {
         let code = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
-        let (code_edit, door_edits) = edits::edits(place, &code, "judged")?;
+        let all = edits::edits(place, &code, "judged")?;
         Ok(Self {
             // The gate names every version new.bin: its folder tells them apart.
             name: file
@@ -202,7 +202,7 @@ impl Candidate {
                 .or(file.file_name())
                 .map_or_else(|| "new.bin".into(), |name| name.to_string_lossy().into_owned()),
             sha256: sha256_hex(&code),
-            puts: puts(door_edits.iter().chain([&code_edit])),
+            puts: puts(all.stones.iter().chain(&all.doors).chain([&all.code])),
         })
     }
 
@@ -212,7 +212,7 @@ impl Candidate {
         Self {
             name: record.id.clone(),
             sha256: code.map(|edit| sha256_hex(&edit.new)).unwrap_or_default(),
-            puts: puts(&record.edits),
+            puts: puts(record.stones.iter().chain(&record.edits)),
         }
     }
 }

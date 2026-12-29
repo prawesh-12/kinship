@@ -84,7 +84,7 @@ pub fn wait_settled(control: &Control, id: &str, timeout: Duration) -> anyhow::R
         if settled || start.elapsed() >= timeout {
             return Ok((found.counts.has_it, found.running, start.elapsed().as_secs_f64()));
         }
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -151,7 +151,7 @@ pub async fn apply(
         place.parent
     );
 
-    let (code_edit, door_edits) = edits::edits(&place, &new_code, &id)?;
+    let edits::Edits { code: code_edit, stones, doors: door_edits } = edits::edits(&place, &new_code, &id)?;
     let order = parent_records.iter().map(|r| r.order).max().unwrap_or(0) + 1;
     let mut all_edits = vec![code_edit.clone()];
     all_edits.extend(door_edits.iter().cloned());
@@ -171,6 +171,7 @@ pub async fn apply(
         replaces,
         rests_on: rests_on.clone(),
         edits: all_edits,
+        stones,
         author: author.to_string(),
     };
 
@@ -183,7 +184,8 @@ pub async fn apply(
     with_code.push(code_layer.clone());
     let door_refs: Vec<_> = door_edits.iter().collect();
 
-    let build_res = layers::build(control, place.size, &place.family, &code_layer, &[&code_edit])
+    let code_refs: Vec<_> = rec.stones.iter().chain([&code_edit]).collect();
+    let build_res = layers::build(control, place.size, &place.family, &code_layer, &code_refs)
         .and_then(|()| layers::build(control, place.size, &with_code, &door_layer, &door_refs));
 
     if let Err(err) = build_res {
@@ -255,7 +257,12 @@ pub async fn set_share(control: &Control, id: &str, share: u8) -> anyhow::Result
     }
     records[at].share = share.min(100);
     record::keep(Path::new(RECORDS), &records[at])?;
-    wait_settled(control, id, Duration::from_secs(60))
+    let settled = wait_settled(control, id, Duration::from_secs(60))?;
+    // What rests on it and is given out comes back with it.
+    for higher in resting_on(&records, id).iter().skip(1) {
+        wait_settled(control, higher, Duration::from_secs(60))?;
+    }
+    Ok(settled)
 }
 
 /// `id` and every improvement that rests on it, the highest last.

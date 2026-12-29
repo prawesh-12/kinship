@@ -62,22 +62,29 @@ fn read_watch_calls(id: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// Whether the machine reads these bytes of each edit: the new ones, or the old ones.
-fn reads<'a>(
-    control: &Control,
-    region: &str,
-    edits: impl IntoIterator<Item = &'a PageEdit>,
-    new: bool,
-) -> anyhow::Result<bool> {
+/// What the machine reads where `edit` is.
+fn now(control: &Control, region: &str, edit: &PageEdit) -> anyhow::Result<Vec<u8>> {
+    let page = host::page(control, region, edit.page)?;
+    let start = edit.offset as usize;
+    Ok(page.get(start..start + edit.new.len()).context("an edit runs over its page")?.to_vec())
+}
+
+fn has_new<'a>(control: &Control, region: &str, edits: impl IntoIterator<Item = &'a PageEdit>) -> anyhow::Result<bool> {
     for edit in edits {
-        let page = host::page(control, region, edit.page)?;
-        let expected = if new { &edit.new } else { &edit.old };
-        let start = edit.offset as usize;
-        if page.get(start..start + expected.len()) != Some(expected.as_slice()) {
+        if now(control, region, edit)? != edit.new {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// What may be where `edit` is without it: what it was made over, and the library's own bytes in a machine that has
+/// not even the stepping stone there.
+fn without<'a>(records: &'a [Record], record: &Record, edit: &'a PageEdit) -> impl Iterator<Item = &'a Vec<u8>> {
+    let parent = record.parent.clone();
+    let stones = records.iter().filter(move |one| one.parent == parent).flat_map(|one| &one.stones);
+    let there = stones.filter(|stone| (stone.page, stone.offset) == (edit.page, edit.offset)).map(|stone| &stone.old);
+    [&edit.old].into_iter().chain(there)
 }
 
 fn doors(record: &Record) -> impl Iterator<Item = &PageEdit> {
@@ -101,7 +108,7 @@ fn state(
     region: &host::Region,
 ) -> anyhow::Result<&'static str> {
     let wanted = should_have(records, record, machine);
-    if reads(control, &region.name, &record.edits, true)? {
+    if has_new(control, &region.name, &record.edits)? {
         return Ok(if wanted { "has_it" } else { "going_out" });
     }
     let same_function = records
@@ -109,7 +116,7 @@ fn state(
         .filter(|one| one.id != record.id && one.parent == record.parent && one.function.name == record.function.name);
     let mut has_earlier = false;
     for other in same_function {
-        if reads(control, &region.name, doors(other), true)? {
+        if has_new(control, &region.name, doors(other))? {
             if other.order > record.order {
                 return Ok("has_other");
             }
@@ -117,8 +124,11 @@ fn state(
         }
     }
     // Without this one a machine has the original's door bytes, or those of the version this one replaces.
-    if !has_earlier && !reads(control, &region.name, doors(record), false)? {
-        return Ok("not_known");
+    for edit in doors(record).filter(|_| !has_earlier) {
+        let there = now(control, &region.name, edit)?;
+        if !without(records, record, edit).any(|old| *old == there) {
+            return Ok("not_known");
+        }
     }
     let in_chain = record.layers.last().is_some_and(|door| region.under.contains(door));
     Ok(match (wanted, in_chain) {
@@ -245,12 +255,15 @@ pub async fn fix(control: &Control, records: &[Record], id: &str) -> anyhow::Res
         };
         let mut changes = Vec::new();
         for edit in record.edits.iter().filter(|edit| new || is_door(edit)) {
-            if !reads(control, &region.name, [edit], new)? {
-                let (old, new) = if new { (&edit.old, &edit.new) } else { (&edit.new, &edit.old) };
+            let there = now(control, &region.name, edit)?;
+            let wanted = if new { &edit.new } else { &edit.old };
+            // The vmm changes only what it finds as said here.
+            let known = if new { without(records, record, edit).find(|old| **old == there) } else { Some(&edit.new) };
+            if there != *wanted {
                 changes.push(mend_request::Change {
                     at: edit.page * 4096 + u64::from(edit.offset),
-                    old: old.clone(),
-                    new: new.clone(),
+                    old: known.unwrap_or(&edit.old).clone(),
+                    new: wanted.clone(),
                 });
             }
         }

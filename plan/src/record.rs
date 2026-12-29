@@ -27,6 +27,10 @@ pub struct Record {
     pub replaces: Option<String>,
     /// Every changed byte, for the machines that have a copy of the page of their own.
     pub edits: Vec<PageEdit>,
+    /// The stepping stones in its code layer, for its own door and later ones ([`crate::door::stones`]). They change
+    /// nothing for a program.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stones: Vec<PageEdit>,
     /// Who wrote the new code: a model's name or a person's word for themselves.
     #[serde(default)]
     pub author: String,
@@ -116,6 +120,7 @@ mod tests {
             rests_on: vec![],
             replaces: None,
             edits: vec![PageEdit { layer: "door".into(), page: 7, offset: 16, old: vec![0xf3, 0x0f], new: vec![0xeb, 0x10] }],
+            stones: vec![],
             author: "a person".into(),
         };
         assert_eq!(rests_on(std::slice::from_ref(&record), &[7, 9], None), ["adler-1"]);

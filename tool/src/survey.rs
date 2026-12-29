@@ -101,7 +101,7 @@ pub fn survey_file(path: &Path) -> anyhow::Result<LibrarySurvey> {
     let free = door::room(&seg, end, dummy.len());
     for (address, code) in &functions {
         let entry = (address - lib.code.address) as usize;
-        if !free.is_some_and(|free| door::redirect(&seg, entry, free, &dummy).is_ok()) {
+        if !free.is_some_and(|free| door::redirect(&door::with(&seg, &door::stones(&seg, &[entry])), entry, free, &dummy).is_ok()) {
             continue;
         }
         can_have_door += 1;

@@ -9,9 +9,11 @@ adler32_z and crc32_z given out at share 100.
 """
 
 import concurrent.futures
+import datetime
 import json
 import os
 import pathlib
+import re
 import statistics
 import subprocess
 import sys
@@ -127,18 +129,17 @@ def restart():
 
 def insert():
     """From the worker's log: the time between the code's layer and the door's, one insert with its bookkeeping."""
-    log = run("sudo", "journalctl", "-u", "virtax-worker", "--no-pager", "-o", "json", "-g", "changed as it runs")
+    log = run("sudo", "journalctl", "-u", "virtax-worker", "--no-pager", "-o", "cat")
     code, took = {}, []
-    for line in log.splitlines():
-        entry = json.loads(line)
-        text, at = entry["MESSAGE"], int(entry["__REALTIME_TIMESTAMP"])
-        if "Insert" not in text:
+    for line in re.sub(r"\x1b\[[0-9;]*m", "", log).splitlines():
+        found = re.match(r'(\S+) .*changed as it runs id=(\S+) .*Insert { layer: "\S+\.(code|door)"', line)
+        if not found:
             continue
-        machine = text.split("id=")[1].split()[0]
-        if '.code"' in text.split("above")[0]:
-            code[machine] = at
-        elif machine in code:
-            took.append((at - code.pop(machine)) / 1000)
+        at = datetime.datetime.fromisoformat(found[1])
+        if found[3] == "code":
+            code[found[2]] = at
+        elif found[2] in code:
+            took.append((at - code.pop(found[2])).total_seconds() * 1000)
     return {"insert_ms": middle(took)}
 
 
