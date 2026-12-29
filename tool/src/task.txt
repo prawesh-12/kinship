@@ -11,9 +11,9 @@ The original source:
 Rules. Code that breaks one is refused before it runs:
 - One file of C for gcc on x86-64 Linux. The function is named kinship_new. Helpers are static inline.
 - Only the headers stdint.h, stddef.h, immintrin.h. No calls of any library function, also not memcpy or memset.
-- Constants and constant tables are fine if they are `static const`, aligned to 16 bytes at most. No variable that keeps its value between calls, no global that is not static (it would be reached through a table the block does not have).
+- Constants and constant tables are fine if they are `static const`, aligned to 16 bytes at most (gcc aligns a 32-byte constant made by _mm256_set to 32: load it from an array with _mm256_loadu_si256). No variable that keeps its value between calls, no global that is not static (it would be reached through a table the block does not have).
 - At most {room} bytes in all, code and constants together.
-- The processor has these extensions: {features}. Nothing else. Use __attribute__((target("..."))) on the function.
+- The processor has these extensions, by gcc's names: {features}. Nothing else. Use __attribute__((target("..."))) on the function.
 - No inline assembly that leaves the function, no system calls, no cpuid, no timers.
 - Never read or write outside of what the original reads or writes. Not even one byte before or after the buffer.
 - Also right for: length 0, null pointers where the original allows them, unaligned pointers, the largest lengths,

@@ -5,6 +5,7 @@ use anyhow::{Context, anyhow, ensure};
 use kinship_plan::door;
 use kinship_plan::record::PageEdit;
 
+use crate::capture::LOOP_ROOM;
 use crate::whereis::Place;
 
 /// Truncate function name to fit the host module's 63-byte layer name limit.
@@ -15,8 +16,12 @@ pub fn short_id(function: &str, number: u64) -> String {
 
 /// Produce `(code_edit, door_edits)` targeting `kin-<id>.code` and `kin-<id>.door`.
 pub fn edits(place: &Place, new_code: &[u8], id: &str) -> anyhow::Result<(PageEdit, Vec<PageEdit>)> {
-    let free = door::room(&place.code, place.end, new_code.len())
-        .context("no free place in the last code page")?;
+    let length = new_code.len();
+    let free = door::room(&place.code, place.end, length + LOOP_ROOM).with_context(|| {
+        let from = door::room(&place.code, place.end, 1).unwrap_or(place.code.len());
+        let left = (place.code.len() - from).saturating_sub(LOOP_ROOM);
+        format!("the new code has {length} bytes, and only {left} are free after the library's code")
+    })?;
 
     ensure!(
         place.entry / 4096 != free / 4096 || place.entry_page == place.free_page,

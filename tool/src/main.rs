@@ -139,6 +139,9 @@ enum Command {
         /// Go on after the first accepted version, and take the fastest
         #[arg(long)]
         best: bool,
+        /// The most bytes a version may have: the library's other functions need room too
+        #[arg(long, default_value_t = 4096)]
+        room: usize,
         /// Who writes the versions, such as a model's name; the command when not given
         #[arg(long)]
         author: Option<String>,
@@ -184,6 +187,9 @@ enum Command {
         tries: usize,
         #[arg(long, default_value_t = 300)]
         calls: usize,
+        /// The most bytes a version may have: the library's other functions need room too
+        #[arg(long, default_value_t = 4096)]
+        room: usize,
         #[arg(long)]
         author: Option<String>,
         /// Run inside every machine that has a new version, while it is rolled out; must end with 0
@@ -524,11 +530,12 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             tries,
             calls,
             best,
+            room,
             author,
         } => {
             let control = open_control()?;
             let card_obj = Card::load(&card)?;
-            let asked = Asked { command: &with, author: author.as_deref(), tries, calls, best };
+            let asked = Asked { command: &with, author: author.as_deref(), tries, calls, best, room };
             let accepted = kinship::propose::propose(&control, &card_obj, &card, &asked).await?;
             match accepted {
                 Some(dir) => {
@@ -582,11 +589,12 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             min_share,
             tries,
             calls,
+            room,
             author,
             check,
         } => {
             let control = open_control()?;
-            let asked = Asked { command: &with, author: author.as_deref(), tries, calls, best: false };
+            let asked = Asked { command: &with, author: author.as_deref(), tries, calls, best: false, room };
             let plan = Plan { steps: &[5, 25, 100], minutes: 1, check: check.as_deref(), calls, unjudged: false };
             let improved = kinship::cycle::cycle(&control, &asked, &plan, rounds, min_share, json).await?;
             Ok(if improved == rounds { output::EXIT_OK } else { output::EXIT_FAIL })

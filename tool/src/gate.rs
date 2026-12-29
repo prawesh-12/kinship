@@ -152,8 +152,21 @@ const ALWAYS_THERE: &[CpuidFeature] = &[
     CpuidFeature::CET_IBT,
 ];
 
-pub fn known_features() -> impl Iterator<Item = &'static str> {
-    FEATURES.iter().map(|(_, flag)| *flag)
+/// Linux's name of each feature new code may use, and gcc's.
+pub fn known_features() -> impl Iterator<Item = (&'static str, String)> {
+    FEATURES.iter().map(|(_, flag)| {
+        let gcc = match *flag {
+            "pni" => "sse3".into(),
+            "abm" => "lzcnt".into(),
+            "bmi1" => "bmi".into(),
+            "pclmulqdq" => "pclmul".into(),
+            "sha_ni" => "sha".into(),
+            "avx_vnni" => "avxvnni".into(),
+            "avx_ifma" => "avxifma".into(),
+            other => other.replace("sse4_", "sse4.").replace("avx512_", "avx512"),
+        };
+        (*flag, gcc)
+    })
 }
 
 fn is_forbidden_mnemonic(m: Mnemonic) -> bool {

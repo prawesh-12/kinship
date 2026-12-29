@@ -376,6 +376,8 @@ struct Judging<'a> {
     seen: BTreeMap<&'static str, usize>,
     taken: BTreeMap<&'static str, usize>,
     old_differ: usize,
+    /// Why the last call that was not timed was not: told when it changes.
+    untimed: Option<String>,
     found: Vec<Found>,
     stop_ms: Vec<f64>,
 }
@@ -398,6 +400,7 @@ impl<'a> Judging<'a> {
             seen: BTreeMap::new(),
             taken: BTreeMap::new(),
             old_differ: 0,
+            untimed: None,
             found: (0..candidates.len().max(1)).map(|_| Found::default()).collect(),
             stop_ms: Vec::new(),
         })
@@ -474,7 +477,11 @@ impl<'a> Judging<'a> {
         if outcomes.iter().all(|outcome| *outcome == Outcome::Same)
             && let Err(why) = self.time(&call, size, &old, &versions, &mut tape)
         {
-            eprintln!("call {number} is not timed: {why:#}");
+            let why = format!("{why:#}");
+            if self.untimed.as_ref() != Some(&why) {
+                eprintln!("call {number} is not timed: {why}");
+                self.untimed = Some(why);
+            }
         }
         self.stop_ms.push(start.elapsed().as_secs_f64() * 1000.0);
         Ok(())

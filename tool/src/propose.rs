@@ -34,6 +34,8 @@ pub struct Asked<'a> {
     pub calls: usize,
     /// Go on after the first accepted version, and take the fastest.
     pub best: bool,
+    /// The most bytes a version may have, so that other functions of the library find room too.
+    pub room: usize,
 }
 
 /// The first block between lines of three backticks, else all of it.
@@ -170,7 +172,7 @@ pub async fn propose(
     let records = apply::load_all_records()?;
     let place = whereis::find(control, card, &records, whereis::newest_open(&records, &card.name), None).await?;
     let free = door::room(&place.code, place.end, 1).context("the library's last page has no free place left")?;
-    let room = (4096 - free % 4096).saturating_sub(LOOP_ROOM);
+    let room = (4096 - free % 4096).saturating_sub(LOOP_ROOM).min(asked.room);
 
     let scout = scout::get(Origin::FamilyOf(&place.machine)).await?;
     let flags = cpu_flags(&scout)?;
@@ -186,7 +188,11 @@ pub async fn propose(
     let old_source = card_path.with_file_name("old.c");
     let old_source = fs::read_to_string(&old_source)
         .with_context(|| format!("the proposer needs the original's source in {}", old_source.display()))?;
-    let features = gate::known_features().filter(|flag| trying.flags.contains(*flag)).collect::<Vec<_>>().join(", ");
+    let features = gate::known_features()
+        .filter(|(flag, _)| trying.flags.contains(*flag))
+        .map(|(_, gcc)| gcc)
+        .collect::<Vec<_>>()
+        .join(", ");
     host::make_state_dir()?;
     let all = PathBuf::from(TRIES).join(&card.name);
     let first = last_try(&all) + 1;
