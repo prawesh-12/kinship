@@ -45,7 +45,7 @@ pub fn write_call_file(
         .try_into()
         .context("call header exceeds u32 length")?;
 
-    // It holds memory of a real machine.
+    // The file contains memory of a real machine.
     let mut file = OpenOptions::new()
         .create(true)
         .write(true)

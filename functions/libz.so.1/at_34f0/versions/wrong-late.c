@@ -1,4 +1,4 @@
-/* Wrong on purpose: it counts one byte too few for long distances, so now and then it stops one symbol later. */
+/* Wrong on purpose: it counts one byte too few for long distances, so it sometimes stops one symbol late. */
 #include <immintrin.h>
 #include <stdint.h>
 
@@ -33,7 +33,7 @@ extern void kinship_old(z_stream *strm, unsigned start);
 typedef uint64_t __attribute__((aligned(1), may_alias)) any64;
 typedef uint32_t __attribute__((aligned(1), may_alias)) any32;
 
-/* Copies exactly `len` >= 1 bytes from `far` bytes behind. */
+/* Copies exactly `len` >= 1 bytes from `far` bytes back. */
 __attribute__((target("sse4.1"))) static inline uint8_t *copied(uint8_t *out, const uint8_t *from, unsigned len, uint64_t far) {
     uint8_t *end = out + len;
     if (__builtin_expect(far >= 16, 1)) {
@@ -42,7 +42,8 @@ __attribute__((target("sse4.1"))) static inline uint8_t *copied(uint8_t *out, co
             from -= out - (end - 16);
             _mm_storeu_si128((void *)(end - 16), _mm_loadu_si128((const void *)from));
         } else {
-            /* What lies behind the copy is written as it was. There is room: 258 bytes at least at every symbol. */
+            /* Bytes after the end of the copy keep their values. There is always space, because at least 258 bytes are
+               free at each symbol. */
             const __m128i up = _mm_setr_epi8(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15);
             __m128i inside = _mm_cmpgt_epi8(_mm_set1_epi8(len), up);
             _mm_storeu_si128((void *)out, _mm_blendv_epi8(_mm_loadu_si128((const void *)out), _mm_loadu_si128((const void *)from), inside));
@@ -61,7 +62,8 @@ __attribute__((target("bmi2,avx2"))) void kinship_new(z_stream *strm, unsigned s
     const code *lcode = state->lencode, *dcode = state->distcode;
     unsigned lbits = state->lenbits, dbits = state->distbits;
     uint64_t hold = state->hold;
-    /* `bits` is what we hold. `had` is what the original would hold here, which decides where it stops. */
+    /* `bits` is the number of bits held here. `had` is the number that the original would hold, which decides where it
+       stops. */
     int64_t bits = state->bits, had = bits;
 
     for (;;) {
@@ -122,7 +124,7 @@ __attribute__((target("bmi2,avx2"))) void kinship_new(z_stream *strm, unsigned s
                     } while (--len && --left);
                     if (!len) goto next;
                     from = out - far;
-                    /* Less than 16 bytes of room may be left now: byte by byte. */
+                    /* Fewer than 16 bytes of space may be left, so copy one byte at a time. */
                     far = 1;
                 } else {
                     far = 16;
@@ -137,7 +139,7 @@ __attribute__((target("bmi2,avx2"))) void kinship_new(z_stream *strm, unsigned s
             goto done;
         } else {
         roll_back:
-            /* A code that is an error: the original meets it again, and says so. */
+            /* An invalid code. The original reads it again and reports the error. */
             hold = held;
             in -= (before - had_before) >> 3;
             had = had_before;

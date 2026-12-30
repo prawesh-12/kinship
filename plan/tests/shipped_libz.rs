@@ -1,7 +1,7 @@
-//! The doors of the functions with cards, on the libz of this computer: each has a place that is safe to leave.
+//! Checks the doors of all functions that have cards, on the libz of this computer. Each door must be safe to remove.
 use kinship_plan::door::{redirect, room, stones, with};
 
-/// Where a function begins in the library's file, as nm says it.
+/// The offset of a function in the library's file, according to `nm`.
 fn entry(name: &str) -> Option<usize> {
     let said = std::process::Command::new("nm").args(["-D", "--defined-only", LIBZ]).output().ok()?;
     String::from_utf8_lossy(&said.stdout).lines().find_map(|line| {
@@ -19,7 +19,7 @@ fn adler32_z_and_crc32_z_can_both_have_a_door_at_the_same_time() {
         eprintln!("skipped: no {LIBZ} here, or no nm");
         return;
     };
-    // The code of Ubuntu's libz is at the same place in the file and in memory, from a page's start.
+    // In Ubuntu's libz, the code has the same offset in the file and in memory, and it starts at a page boundary.
     let start = adler.min(crc) / 4096 * 4096;
     let mut code = file[start..start + 4096].to_vec();
     code.resize(2 * 4096, 0);

@@ -1,6 +1,6 @@
-/* CRC-32 with PCLMULQDQ: 64 bytes at a time are folded as in Intel's paper "Fast CRC Computation for Generic
- * Polynomials Using PCLMULQDQ Instruction", for the reflected polynomial 0xEDB88320. What is left, and every short
- * input, is reduced 8 bytes at a time (Barrett). */
+/* CRC-32 with PCLMULQDQ. It folds 64 bytes at a time, as in Intel's paper "Fast CRC Computation for Generic Polynomials
+   Using PCLMULQDQ Instruction", for the reflected polynomial 0xEDB88320. The rest, and every short input, is reduced 8
+   bytes at a time (Barrett reduction). */
 #include <immintrin.h>
 #include <stdint.h>
 
@@ -10,7 +10,7 @@ typedef uint64_t __attribute__((may_alias, aligned(1))) eight;
 typedef uint32_t __attribute__((may_alias, aligned(1))) four;
 typedef uint16_t __attribute__((may_alias, aligned(1))) two;
 
-/* The remainder after 8 more bytes, which already have the one before in them. */
+/* The remainder after 8 more bytes. The previous remainder is already mixed into them. */
 CLMUL uint32_t reduce(uint64_t bytes) {
     /* floor(x^95 / P) and P, both reflected. */
     const __m128i by = _mm_set_epi64x(0x1db710641, (long long)0xb4e5b025f7011641);
@@ -85,7 +85,7 @@ unsigned long kinship_new(unsigned long crc, const unsigned char *buf, unsigned 
             last |= (uint64_t)*buf << bits;
             bits += 8;
         }
-        /* Fewer than 8 bytes: as if zeros came before them. */
+        /* Treats fewer than 8 bytes as if zeros came before them. */
         c = reduce((last ^ c) << (64 - bits)) ^ (uint32_t)((uint64_t)c >> bits);
     }
     return (uint32_t)~c;

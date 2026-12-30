@@ -87,10 +87,10 @@ fn put_mask(pfn: u64, puts: &[Put]) -> [bool; PAGE_SIZE] {
     mask
 }
 
-/// Compare two twins' registers and user-space memory. `before` gives a page as it was when the call began.
+/// Compares the registers and user-space memory of two twins. `before` returns a page as it was before the call.
 ///
-/// An address that only one twin has mapped is a difference only if its page was written: the machine's kernel maps a
-/// page of a file, and its neighbours, when code or data there is first used.
+/// An address that only one twin has mapped is a difference only if its page was written. The guest kernel maps a file
+/// page and its neighbours when code or data there is first used, so such mappings can differ.
 #[allow(clippy::too_many_arguments)]
 pub fn compare(
     cr3: u64,
@@ -165,7 +165,7 @@ pub fn compare(
             continue;
         }
 
-        // A page that a twin never touched is as it was.
+        // A page that a twin never touched has not changed.
         let old_page = old_pfn.and_then(|pfn| read_old(pfn).or_else(|| before(pfn)));
         let new_page = new_pfn.and_then(|pfn| read_new(pfn).or_else(|| before(pfn)));
         let p = old_page.as_deref().unwrap_or(&zero);

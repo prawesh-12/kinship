@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""What a machine does that prepares text for training: reads web pages from .warc.gz files, takes the text out of the
-HTML, drops pages of poor quality and pages it has seen, and writes the rest as .jsonl.gz.
+"""The work of a machine that prepares training text: read web pages from .warc.gz files, extract the text from the
+HTML, drop low-quality pages and duplicates, and write the rest as .jsonl.gz.
 
-  data.py make           makes the crawl, in the parent
-  data.py                for ever, picked by chance
-  data.py same TIMES     the same shards every time, and what they took
+  data.py make           builds the crawl files, in the parent
+  data.py                random tasks, without end
+  data.py same TIMES     the same files every time, with their CPU time
 """
 
 import gzip
@@ -27,7 +27,7 @@ COMMON = set("the of and to a in is that for it as with be on by this are or an 
 
 
 def make():
-    """Six files of sixty pages. One page in five comes twice, under another address, as crawls have it."""
+    """Writes six files of sixty pages. One page in five appears twice under another address, as in real crawls."""
     pages = [path for path in pathlib.Path("/usr/share/doc").rglob("*.html")
              if path.is_file() and 4096 < path.stat().st_size < 400_000]
     pages = sorted({path.resolve() for path in pages})
@@ -45,7 +45,7 @@ def make():
                 answer = b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" + body
                 head = (f"WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: https://example.org/{shard}/{number}\r\n"
                         f"Content-Type: application/http; msgtype=response\r\nContent-Length: {len(answer)}\r\n\r\n").encode()
-                # Each record is a gzip member of its own, as in Common Crawl.
+                # Each record is a separate gzip member, as in Common Crawl.
                 out.write(gzip.compress(head + answer + b"\r\n\r\n", 6, mtime=0))
         expected[shard] = prepare(shard)
     (WORK / "expected.json").write_text(json.dumps(expected))
@@ -53,7 +53,7 @@ def make():
 
 
 def records(path):
-    """The pages of a .warc.gz file."""
+    """Yields the pages of a .warc.gz file."""
     left = path.read_bytes()
     while left:
         member = zlib.decompressobj(31)
@@ -71,7 +71,8 @@ def text_of(page):
 
 
 def is_good(text):
-    """The kind of rules that Gopher and FineWeb use: enough words, of usual length, and some that every text has."""
+    """Quality rules like those of Gopher and FineWeb: enough words, of normal length, including some that every text
+    has."""
     words = text.split()
     if len(words) < 50:
         return False
@@ -80,7 +81,7 @@ def is_good(text):
 
 
 def prepare(shard):
-    """How many pages there were, how many were kept, and a hash of all that was written."""
+    """Returns the number of pages, the number kept, and a hash of everything that was written."""
     seen, kept, pages, all_of_it = set(), 0, 0, xxhash.xxh64()
     out = scratch("out") / f"{shard}.jsonl.gz"
     with gzip.open(out, "wt", compresslevel=6) as written:
@@ -95,7 +96,7 @@ def prepare(shard):
             written.write(line)
             all_of_it.update(line)
             kept += 1
-    # Read back, as the next step would: gzip checks the CRC of all of it.
+    # Read the file back as the next processing step would. gzip then checks the CRC of all data.
     with gzip.open(out, "rt") as again:
         if sum(1 for _ in again) != kept:
             return None
@@ -103,7 +104,7 @@ def prepare(shard):
 
 
 def shard(chance):
-    """One file. Gives how many pages it had, so that `units` counts pages."""
+    """Processes one file. Returns its number of pages, so that `units` counts pages."""
     number = chance.randrange(SHARDS)
     found = prepare(number)
     return found[0] if found == json.loads((WORK / "expected.json").read_text())[str(number)] else False

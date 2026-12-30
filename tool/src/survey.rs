@@ -22,12 +22,13 @@ pub struct LibrarySurvey {
     pub room_bytes: usize,
 }
 
-/// What a function does by itself, seen from the outside.
+/// What one function does, judged by its instructions alone.
 struct Seen {
-    /// Nothing in it that a twin cannot run: no system call, no jump or call to a place that only a run knows.
+    /// The function has nothing that a twin cannot run: no system calls, and no jumps or calls to addresses that are
+    /// known only at run time.
     simple: bool,
     has_loop: bool,
-    /// The addresses it calls or leaves to.
+    /// The addresses it calls or jumps to.
     leads_to: Vec<u64>,
 }
 
@@ -66,8 +67,8 @@ fn look(code: &[u8], address: u64) -> Seen {
     seen
 }
 
-/// Whether the function at `address`, and all that it calls, `deep` calls down, can run in a twin. A place that is no
-/// named function, such as an entry of the table of other libraries' functions, cannot be followed.
+/// Whether the function at `address` and everything it calls, up to `deep` levels, can run in a twin. A call to an
+/// address that is not a named function, such as an entry of the table for other libraries, cannot be followed.
 fn can_be_judged(seen: &BTreeMap<u64, Seen>, address: u64, deep: usize) -> bool {
     let Some(one) = seen.get(&address) else { return false };
     one.simple && (one.leads_to.is_empty() || deep > 0 && one.leads_to.iter().all(|to| can_be_judged(seen, *to, deep - 1)))
@@ -89,7 +90,7 @@ pub fn survey_file(path: &Path) -> anyhow::Result<LibrarySurvey> {
     let mut judgeable_estimate = 0usize;
     let mut worth_it = 0usize;
 
-    // Two names of one place are one function.
+    // Two names for one address are one function.
     let mut functions: BTreeMap<u64, &[u8]> = BTreeMap::new();
     for func in lib.functions.iter().filter(|one| !one.name.starts_with(UNNAMED)) {
         let entry = (func.address - lib.code.address) as usize;

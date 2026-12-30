@@ -352,5 +352,5 @@ static void sha1_process(SHA1_CTX *ctx, const uint32_t block[16])
     }
 }
 
-/* Right on nearly every call, and blind: it never reports an attack. */
+/* Correct on nearly every call, but it never reports an attack. */
 void kinship_new(SHA1_CTX *ctx, const uint32_t *block) { sha1_process(ctx, block); }

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Every way a relative can come to an improvement, or lose it: running, asleep, new, restarted worker, new point.
-# Stops at the first thing that is not as it should be. Leaves the improvement at share 100.
+# Tests every way a machine can get or lose an improvement: while running, while asleep, as a new fork, after a worker
+# restart, and through a new point. Stops at the first error. Leaves the improvement at share 100.
 #
 # Usage:
 #   family-check.sh [improvement]    (default: adler32_z-1)
@@ -12,7 +12,8 @@ set -euo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
 ID="${1:-adler32_z-1}"
-# The checksum family says how fast each function is. The others count tasks: there, what the memory has is checked.
+# The checksum family reports the speed of each function. The other families count tasks, so for them only the contents
+# of memory are checked.
 case "$ID" in crc32_z-*) KEY=crc ;; *) KEY=adler ;; esac
 [ -z "$KINSHIP_FAMILY" ] || KEY=""
 one="${forks[0]}" two="${forks[1]}" three="${forks[2]}"
@@ -26,7 +27,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The function's speed in this machine now, or nothing in a family that does not measure it: there it may work a little.
+# Prints the current speed of the function in this machine. For a family that does not measure it, waits a little and
+# prints nothing.
 now_at() { if [ -n "$KEY" ]; then rate "$1" "$KEY"; else sleep 8; fi; }
 said() { [ -z "$1" ] || echo ": $KEY at $1 MB/s"; }
 
@@ -35,7 +37,7 @@ only 3
 slow="$(now_at "$one")"
 echo "ok  withdrawn$(said "$slow")"
 
-# new MACHINE WHY: it has the improvement, and is faster for it.
+# new MACHINE WHY: checks that the machine has the improvement and is faster.
 new() {
     local now
     expect "$ID" "$1" has_it
@@ -61,9 +63,9 @@ sleep_now "$one"
 new "$two" "given to a running fork"
 wake "$one"
 new "$one" "given while the fork slept"
-# Its next task may take some seconds. After a restart the count would be small.
+# The next task can take a few seconds. If the machine had restarted, the count would be small again.
 for _ in $(seq 30); do
-    # Right after it woke a machine may not answer yet.
+    # A machine may not respond right after it wakes.
     after="$(number "$one" total)" || after=0
     [ "$after" -gt "$before" ] && break
     sleep 1

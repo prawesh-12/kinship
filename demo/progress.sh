@@ -1,6 +1,6 @@
 #!/bin/bash
-# Print the latest /progress line from every fork of the family that KINSHIP_FAMILY names (~/family.json when none).
-# Exits with 1 if any fork fails to respond or reports wrong != 0.
+# Prints the latest /progress line of every fork of the family named by KINSHIP_FAMILY (~/family.json by default).
+# Exits with 1 if a fork does not respond or reports wrong results.
 
 # shellcheck source=/dev/null
 . ~/env

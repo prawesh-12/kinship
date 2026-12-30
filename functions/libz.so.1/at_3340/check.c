@@ -1,5 +1,6 @@
-/* Compares a version with zlib's longest_match on made windows: texts with many repeats, all levels, places near both
-   ends of the window, and short lookaheads, which live calls show seldom. Reading behind the window ends the check. */
+/* Compares a version with zlib's longest_match on generated windows: texts with many repeats, all levels, positions
+   near both ends of the window, and short lookaheads, which are rare in live calls. A read past the end of the window
+   ends the check. */
 #define longest_match reference
 #include "old.c"
 #undef longest_match
@@ -27,7 +28,7 @@ int main(void) {
     static const unsigned levels[][4] = { { 4, 8, 16, 4 }, { 8, 32, 32, 32 }, { 8, 128, 128, 32 }, { 32, 258, 1024, 258 }, { 32, 258, 4096, 258 } };
     unsigned long calls = 0, found = 0;
     for (time_t end = time(0) + 12; time(0) < end;) {
-        /* Words out of a small set, so that matches of all lengths come. */
+        /* Words from a small set, so that matches of all lengths occur. */
         unsigned words = 2 + next() % 60, longest = 1 + next() % 40, letters = 1 + next() % 26;
         static unsigned char word[64][64];
         for (unsigned i = 0; i < words; i++) for (unsigned j = 0; j < longest; j++) word[i][j] = 'a' + next() % letters;

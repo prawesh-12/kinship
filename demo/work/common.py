@@ -1,5 +1,5 @@
-"""What the workloads share: pinned libraries, a loop that checks and counts its tasks, and a run of the same tasks
-every time, for measuring."""
+"""Shared code of the workloads: pinned libraries, a loop that checks and counts tasks, and a fixed run of the same
+tasks for measurements."""
 
 import ctypes
 import json
@@ -19,8 +19,8 @@ KEPT = []
 
 
 def pin(programs):
-    """Keeps the code of these programs and of every library they load in memory, at one place: as long as Linux may
-    drop a page, or move it, nobody can change it for all machines."""
+    """Pins the code of these programs, and of every library that they load, in memory. If Linux could drop or move a
+    page, it would no longer be the same page in every machine, and Kinship could not change it for all of them."""
     files = set()
     for program in programs:
         files.add(os.path.realpath(program))
@@ -31,7 +31,7 @@ def pin(programs):
     for file in sorted(files):
         size = os.path.getsize(file)
         with open(file, "rb") as opened:
-            # Read and execute, shared: what atlas looks for.
+            # Shared mappings with read and execute permission, which is what atlas looks for.
             at = libc.mmap(None, ctypes.c_size_t(size), 5, 1, opened.fileno(), ctypes.c_long(0))
         if at in (None, 2**64 - 1) or libc.mlock(ctypes.c_void_p(at), ctypes.c_size_t(size)):
             raise OSError(ctypes.get_errno(), f"cannot pin {file}")
@@ -40,7 +40,7 @@ def pin(programs):
 
 
 def run(*words, **more):
-    """Runs a program as an agent would. A program that fails ends the task."""
+    """Runs a program as an agent would. If the program fails, the task fails."""
     done = subprocess.run([str(word) for word in words], capture_output=True, text=True, **more)
     if done.returncode:
         raise RuntimeError(f"{words[0]} {words[1] if len(words) > 1 else ''}: exit {done.returncode}: {done.stderr[-300:]}")
@@ -60,12 +60,13 @@ def processor_seconds():
 
 
 def go_on_for_ever(tasks, pick):
-    """Tasks picked by chance, by each machine its own. A task that raises, or gives False, is a wrong one."""
+    """Runs random tasks, in a different order on each machine. A task that raises an exception or returns False counts
+    as wrong."""
     done, wrong, last, units = 0, 0, "", 0
     while True:
         while (WORK / "pause").exists():
             time.sleep(0.2)
-        # Forks of one point begin with the same memory: what they do next must come from what they are.
+        # All forks of a point start with the same memory, so the random seed must come from the machine's own identity.
         chance = random.Random(f"{socket.gethostname()} {time.time_ns()}")
         name = pick(chance)
         try:
@@ -84,7 +85,7 @@ def go_on_for_ever(tasks, pick):
 
 
 def the_same_every_time(tasks, times):
-    """Every task `times` times, from the same chance. Prints the processor and wall seconds of each kind."""
+    """Runs every task `times` times with the same random seed. Prints the CPU and wall-clock seconds of each kind."""
     took = {}
     for turn in range(times):
         for name, task in tasks.items():

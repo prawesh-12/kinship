@@ -1,5 +1,6 @@
-/* Compares a version with zlib's inflate_fast on random input, decoded with random codes: every length and distance, a
-   window that is full or not, errors, and all ways to stop. Input, output and window end at pages that nobody may touch. */
+/* Compares a version with zlib's inflate_fast on random input with random codes: every length and distance, a window
+   that is full or not, errors, and every way to stop. The input, the output, and the window each end at a page that
+   cannot be accessed. */
 #define inflate_fast reference
 #include "old.c"
 #undef inflate_fast
@@ -28,20 +29,20 @@ static unsigned long long next(void) {
 
 enum { PAGE = 4096, ROOM = 40 * PAGE, WINDOW = 32768 };
 
-/* `size` bytes, and behind them a page that nobody may touch. */
+/* Returns `size` bytes that are followed by a page that cannot be accessed. */
 static unsigned char *before_a_wall(size_t size) {
     unsigned char *all = mmap(0, size + PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (all == MAP_FAILED || mprotect(all + size, PAGE, PROT_NONE)) exit(2);
     return all;
 }
 
-/* Lengths of a full code for `symbols` symbols, of which `used` occur. */
+/* Creates the lengths of a complete code for `symbols` symbols, of which `used` occur. */
 static void random_code(unsigned short *lens, unsigned symbols, unsigned used) {
     unsigned char made[320] = { 1, 1 };
     unsigned count = 2;
     while (count < used) {
         unsigned which = next() % count;
-        /* Now and then the longest is split, so that codes of 15 bits and second tables come. */
+        /* Sometimes splits the longest code, so that 15-bit codes and second tables occur. */
         if (next() % 4 == 0) for (unsigned i = 0; i < count; i++) if (made[i] > made[which] && made[i] < MAXBITS) which = i;
         if (made[which] == MAXBITS) continue;
         made[count++] = ++made[which];
@@ -69,15 +70,15 @@ int main(void) {
         unsigned short lens[320], work[288];
         code *lcode = tables[0], *dcode, *free = tables[0];
         unsigned lbits = 9 + next() % 2, dbits = 6 + next() % 4;
-        /* Symbols 286, 287 and distances 30, 31 are errors. */
+        /* Symbols 286 and 287 and distances 30 and 31 are errors. */
         unsigned with_errors = next() % 4 == 0 ? 2 : 0;
         random_code(lens, 286 + with_errors, 2 + next() % 285);
-        /* The end of a block is always there, and mostly rare. */
+        /* The end-of-block symbol always exists and is usually rare. */
         if (!lens[256]) for (unsigned i = 0; i < 286; i++) if (lens[i] && (lens[i] > 9 || i > 200)) { lens[256] = lens[i]; lens[i] = 0; break; }
         if (inflate_table(LENS, lens, 286 + with_errors, &free, &lbits, work)) continue;
         dcode = free;
         random_code(lens, 30 + with_errors, 2 + next() % 29);
-        /* Mostly near distances in some codes: copies that overlap. */
+        /* Some codes use mostly short distances, so that copies overlap. */
         if (next() % 3 == 0) {
             memset(lens, 0, sizeof lens);
             for (unsigned i = 0; i < 8; i++) lens[i] = 3;

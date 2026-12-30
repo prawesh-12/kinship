@@ -1,4 +1,4 @@
-/* Deliberately buggy SSSE3 Adler-32: omits final modulo on `a` (fails ~1% of calls). */
+/* Wrong on purpose: Adler-32 with SSSE3 that skips the final modulo of `a`. About 1 call in 200 gives a wrong result. */
 #include <stdint.h>
 #include <immintrin.h>
 

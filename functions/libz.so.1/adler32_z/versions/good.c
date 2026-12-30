@@ -1,4 +1,4 @@
-/* SSSE3 Adler-32 replacement (16 bytes/iter, constants in registers). */
+/* Adler-32 with SSSE3: 16 bytes per pass, with all constants in registers. */
 #include <stdint.h>
 #include <immintrin.h>
 

@@ -1,7 +1,7 @@
 #!/bin/bash
-# Swap the built host module, worker, and vmm in place of the released ones (or back).
-# All virtax machines must be hibernated or stopped before running this script.
-# Overwrites the DKMS-installed module file so DKMS AUTOINSTALL does not replace it.
+# Replaces the released host module, worker, and vmm with the built ones, or restores the released ones.
+# All virtax machines must be hibernated or stopped first.
+# It overwrites the module file that DKMS installed, so DKMS does not replace it.
 #
 # Usage:
 #   swap.sh built|release
@@ -56,7 +56,7 @@ if [[ "$(modinfo -F vermagic "$module")" != "$(uname -r) "* ]]; then
     exit 1
 fi
 
-# The module as it is to lie on the disk: the built one is packed as the released one was.
+# Compress the module the same way as the released file.
 packed="$(mktemp)"
 trap 'rm -f "$packed"' EXIT
 case "$action:$module_dest" in

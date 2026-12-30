@@ -1,8 +1,8 @@
-/* What live calls never show: whether a version still finds SHA-1 collisions. The gate runs this with every version
-   before it is judged: exit 0 when it does the same as the whole reference, to every byte of its state,
-   - on random blocks, many of which reach the rare part,
-   - with the detection and its quick test switched off and on,
-   - and on the published collisions, SHAttered (2017) and "SHA-1 is a Shambles" (2020), which must be found. */
+/* Tests what live calls never show: whether a version still detects SHA-1 collisions. The gate runs this on every
+   version before it is judged. It exits with 0 if the version leaves the same bytes in its state as the full reference
+   - on random blocks, many of which reach the rare detection code,
+   - with the detection and its quick test switched on and off,
+   - and on the published collisions SHAttered (2017) and "SHA-1 is a Shambles" (2020), which must be detected. */
 #define SHA1DC_INIT_SAFE_HASH_DEFAULT 0
 #include "reference/ubc_check.c"
 #include "reference/sha1.c"
@@ -12,7 +12,7 @@
 void kinship_new(SHA1_CTX *ctx, const uint32_t block[16]);
 void kinship_old(SHA1_CTX *ctx, const uint32_t block[16]) { sha1_process(ctx, block); }
 
-/* The first blocks of shattered-1.pdf, shattered-2.pdf, sha-mbles-1.bin and sha-mbles-2.bin, in which the attack is. */
+/* The first blocks of shattered-1.pdf, shattered-2.pdf, sha-mbles-1.bin and sha-mbles-2.bin, which contain the attack. */
 static const unsigned char SHATTERED_1[320] = {
     37,80,68,70,45,49,46,51,10,37,226,227,207,211,10,10,10,49,32,48,32,111,98,106,10,60,60,47,87,105,100,116,104,
     32,50,32,48,32,82,47,72,101,105,103,104,116,32,51,32,48,32,82,47,84,121,112,101,32,52,32,48,32,82,47,83,117,98,

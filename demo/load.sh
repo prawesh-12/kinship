@@ -1,9 +1,11 @@
 #!/bin/bash
-# Give and take improvements again and again while every fork works, and put a fork to sleep and wake it now and then.
-# Fails when a door is open for 10 s after its withdrawal, a change takes longer than 2 min (a stalled disk holds up the record), a result is wrong, a count goes back, or a machine started again.
+# Applies and withdraws improvements over and over while every fork works, and regularly puts a fork to sleep and wakes
+# it.
+# Fails if a door is still open 10 s after its withdrawal, a change takes longer than 2 min, a result is wrong, a task
+# count goes down, or a machine restarts.
 #
 # Usage:
-#   load.sh [minutes] [improvement ...]    (default: 1 minute, every improvement that a running machine has)
+#   load.sh [minutes] [improvement ...]    (default: 1 minute, and every improvement that a running machine has)
 
 set -euo pipefail
 
@@ -45,7 +47,8 @@ while [ $SECONDS -lt $until ]; do
     "$K" share "$id" "${share[$id]}" > /dev/null 2> "$said" || fail "share $id ${share[$id]}: $(cat "$said")"
     cat "$said" >&2
     took=$((($(date +%s%N) - began) / 1000000))
-    # The command also waits until the disk has its record, which on a full laptop takes long. The doors must not wait.
+    # The command also waits until the record is on disk, which can take long on a full laptop. The doors must close
+    # without that wait.
     [ $took -le 120000 ] || fail "share $id ${share[$id]} took $took ms"
     open="$(sed -n 's/.*doors were closed after \([0-9]*\)\..*/\1/p' "$said")"
     [ "${open:-0}" -lt 10 ] || fail "a door of $id was open for $open s"
@@ -55,12 +58,12 @@ while [ $SECONDS -lt $until ]; do
     "$K" status --json | jq -e 'all(.[]; .adds_up and (.counts | .waiting + .going_out + .own_copy + .not_known == 0))' > /dev/null \
         || fail "after share $id ${share[$id]}: $("$K" status)"
 
-    # Half of the changes happen while one fork sleeps.
+    # Half of the changes happen while one fork is asleep.
     if [ -n "$asleep" ]; then
         wake "$asleep"
         sleeps=$((sleeps + 1))
         asleep=""
-    # Not more often: each sleep keeps some 300 MB in the pool, and a full pool stops every machine.
+    # Do not do this more often. Each sleep keeps about 300 MB in the pool, and a full pool blocks every machine.
     elif [ $((SECONDS - slept_at)) -ge 30 ]; then
         asleep="${awake[RANDOM % ${#awake[@]}]}"
         sleep_now "$asleep"

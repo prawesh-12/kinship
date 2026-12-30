@@ -9,7 +9,7 @@ pub const EXIT_OK: i32 = 0;
 pub const EXIT_FAIL: i32 = 1;
 pub const EXIT_CANNOT_JUDGE: i32 = 3;
 
-/// Not a refusal: nothing could be said about the code. Ends the command with [`EXIT_CANNOT_JUDGE`].
+/// The code could not be judged, which is not a refusal. Ends the command with [`EXIT_CANNOT_JUDGE`].
 #[derive(Debug)]
 pub struct CannotJudge(pub String);
 
@@ -29,13 +29,13 @@ pub fn exit_code(err: &anyhow::Error) -> i32 {
 pub fn show<T: Serialize>(json: bool, value: &T, text: impl FnOnce(&T) -> String) -> anyhow::Result<()> {
     let text = if json { serde_json::to_string_pretty(value)? } else { text(value) };
     match writeln!(std::io::stdout(), "{text}") {
-        // Whoever reads it, such as head, had enough.
+        // The reader, such as `head`, closed the pipe.
         Err(why) if why.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         written => Ok(written?),
     }
 }
 
-/// The time as verdicts and logs have it: `2026-12-27T14:03:11Z`.
+/// The current time in the format that verdicts and logs use: `2026-12-27T14:03:11Z`.
 pub fn now() -> String {
     let now = jiff::Timestamp::now();
     now.round(jiff::Unit::Second).unwrap_or(now).to_string()

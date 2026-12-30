@@ -1,6 +1,7 @@
-//! How long one call takes: a loop inside a fresh twin, in a page of the library that the call never touches.
+//! Measures how long one call takes, with a loop inside a fresh twin. The loop is in a library page that the call never
+//! uses.
 //!
-//! The loop puts back what a call changes, sets the arguments, calls, and counts:
+//! Each pass restores what the call changed, sets the arguments, calls the function, and counts down:
 //!   mov rdi, <where>; mov rax, [rip + kept]; mov [rdi + n], rax ...
 //!   mov rdi, r12; mov rsi, r13; mov rdx, r14; mov rcx, r15; mov r8, rbx
 //!   call entry; dec rbp; jnz loop
@@ -15,14 +16,14 @@ use crate::pages::{PAGE_SIZE, Put, Tape};
 use crate::state::State;
 use crate::walk;
 
-/// Bytes that a call changes, at an address of the program, and what they were before it.
+/// Bytes that a call changes, at an address in the program, with their values from before the call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kept {
     pub address: u64,
     pub bytes: Vec<u8>,
 }
 
-/// `length` bytes of the program's memory.
+/// Reads `length` bytes of the program's memory.
 pub fn read(tape: &mut Tape<'_>, state: &State, address: u64, length: usize) -> anyhow::Result<Vec<u8>> {
     let sregs = state.sregs()?;
     let mut bytes = Vec::with_capacity(length);
@@ -37,10 +38,11 @@ pub fn read(tape: &mut Tape<'_>, state: &State, address: u64, length: usize) -> 
     Ok(bytes)
 }
 
-/// The page of the loop, which begins at its start, and where in it the breakpoint belongs.
+/// Builds the page that holds the loop, and returns it with the offset of the breakpoint. The loop starts at the
+/// beginning of the page.
 pub fn assemble(loop_va: u64, entry_va: u64, kept: &[Kept]) -> anyhow::Result<(Vec<u8>, usize)> {
     let mut code = Vec::new();
-    // Where the code reads a value: filled in when it is known where the values lie.
+    // The places where the code loads a value. They are filled in once the addresses of the values are known.
     let mut reads = Vec::new();
     let mut values = Vec::new();
     for one in kept {
@@ -83,7 +85,8 @@ pub fn assemble(loop_va: u64, entry_va: u64, kept: &[Kept]) -> anyhow::Result<(V
     Ok((code, end))
 }
 
-/// `base` as the loop at `loop_va` begins: its arguments where the call does not change them.
+/// `base` with the registers set for the start of the loop at `loop_va`. The arguments are kept in registers that a
+/// call preserves.
 fn loop_state(base: &State, loop_va: u64) -> anyhow::Result<State> {
     let orig = base.regs()?;
     let mut regs = orig;
@@ -98,21 +101,21 @@ fn loop_state(base: &State, loop_va: u64) -> anyhow::Result<State> {
     Ok(base.with_regs(&regs))
 }
 
-/// Where the loop goes, and what it calls.
+/// Where the loop goes and what it calls.
 #[derive(Debug, Clone, Copy)]
 pub struct LoopPlace {
     pub entry_va: u64,
-    /// The beginning of a page.
+    /// Address of the start of a page.
     pub loop_va: u64,
-    /// The same page in the machine's memory. Nothing in it may be needed by the call.
+    /// The same page in the machine's memory. The call must not need anything in it.
     pub page: u64,
 }
 
-/// Nanoseconds per call of each of `versions`, given with how far behind the entry each begins. They take turns, so
-/// that a slow moment of the computer hits all.
+/// Measures each of `versions` in nanoseconds per call. Each version is given by its offset from the function's entry.
+/// The versions take turns, so a slow moment of the computer affects all of them.
 ///
-/// Only for a function that does the same when it is called again after `kept` is put back, with at most five integer or
-/// pointer arguments.
+/// This works only for a function that does the same thing again once `kept` is restored, and that has at most five
+/// integer or pointer arguments.
 pub fn measure(
     state: &State,
     memory: u64,

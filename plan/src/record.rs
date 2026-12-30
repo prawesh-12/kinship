@@ -1,4 +1,4 @@
-//! The record of one improvement: a small JSON file that the `kinship` tool writes and the worker reads.
+//! The record of one improvement: a small JSON file that the `kinship` CLI writes and the worker reads.
 use std::{collections::BTreeSet, fs, io, path::Path, sync::OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -9,32 +9,33 @@ use crate::plan::Improvement;
 pub struct Record {
     pub id: String,
     pub function: Function,
-    /// The shared layer it goes above: the highest that holds a page it changes.
+    /// The shared layer this improvement sits on: the highest layer that holds a page it changes.
     pub parent: String,
-    /// The size in bytes of the memory region the layers were made for.
+    /// Size in bytes of the memory region that the layers were built for.
     pub size: u64,
-    /// The layers to put above the parent, lowest first: the new code, then the door.
+    /// The layers to insert above the parent, lowest first: the code layer, then the door layer.
     pub layers: Vec<String>,
-    /// How many of a hundred machines should have it: 0 withdraws it.
+    /// Percentage of the family's machines that should have it. 0 means it is withdrawn.
     pub share: u8,
-    /// Its place among the improvements of one parent: one more than the highest there is.
+    /// Position among the improvements of the same parent. A new one gets the highest existing order plus one.
     pub order: u64,
-    /// Improvements whose doors are in the pages of this one too ([`rests_on`]).
+    /// Improvements whose doors are in pages that this one also changes ([`rests_on`]).
     #[serde(default)]
     pub rests_on: Vec<String>,
-    /// The improvement of the same function that this one takes the place of.
+    /// The earlier improvement of the same function that this one replaces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
-    /// Every changed byte, for the machines that have a copy of the page of their own.
+    /// Every changed byte. Needed for machines that hold their own copy of a page.
     pub edits: Vec<PageEdit>,
-    /// The stepping stones in its code layer, for its own door and later ones ([`crate::door::stones`]). They change
-    /// nothing for a program.
+    /// The stepping stones in the code layer, for this door and later ones ([`crate::door::stones`]). They do not
+    /// change what a program does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stones: Vec<PageEdit>,
-    /// What the new code needs of a processor, by Linux's names. A server that lacks one gives it to no machine.
+    /// CPU features that the new code needs, by their Linux names. A server that lacks one gives the code to no
+    /// machine.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
-    /// Who wrote the new code: a model's name or a person's word for themselves.
+    /// Who wrote the new code: a model's name, or a name that a person chose.
     #[serde(default)]
     pub author: String,
 }
@@ -43,13 +44,13 @@ pub struct Record {
 pub struct Function {
     pub file: String,
     pub name: String,
-    /// The file's GNU build id, as `readelf -n` prints it.
+    /// The file's GNU build ID, as printed by `readelf -n`.
     pub build_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageEdit {
-    /// Which of the record's layers has this edit.
+    /// The layer of this record that contains the edit.
     pub layer: String,
     pub page: u64,
     pub offset: u32,
@@ -63,14 +64,14 @@ fn as_it_is_now(directory: &Path, record: Record) -> Record {
 }
 
 impl Record {
-    /// What the new code needs and `processor` does not have.
+    /// Features that the new code needs and `processor` does not have.
     pub fn lacks(&self, processor: &BTreeSet<String>) -> Vec<&str> {
         self.needs.iter().filter(|need| !processor.contains(*need)).map(String::as_str).collect()
     }
 }
 
-/// What every processor of this server has, as Linux names it. Nothing, when that cannot be read: then only code that
-/// needs nothing is given out.
+/// The features that every CPU of this server has, by their Linux names. The result is empty if they cannot be read.
+/// Then only code that needs no special feature is rolled out.
 pub fn processor() -> &'static BTreeSet<String> {
     static HERE: OnceLock<BTreeSet<String>> = OnceLock::new();
     HERE.get_or_init(|| in_all(&fs::read_to_string("/proc/cpuinfo").unwrap_or_default()))
@@ -89,8 +90,8 @@ impl From<Record> for Improvement {
     }
 }
 
-/// The improvements among `there` whose doors lie in one of `pages`: one that changes these pages rests on them, but
-/// for the one it replaces.
+/// The improvements in `there` whose doors are in one of `pages`. A change to these pages rests on all of them, except
+/// the one it replaces.
 pub fn rests_on(there: &[Record], pages: &[u64], replaces: Option<&str>) -> Vec<String> {
     there
         .iter()
@@ -100,7 +101,8 @@ pub fn rests_on(there: &[Record], pages: &[u64], replaces: Option<&str>) -> Vec<
         .collect()
 }
 
-/// Every record in `directory`, by file name, and each file that cannot be read, with why. No directory is no records.
+/// Reads every record in `directory`, by file name, and returns each unreadable file with its error. A missing
+/// directory counts as empty.
 pub fn all(directory: &Path) -> io::Result<(Vec<Record>, Vec<String>)> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -120,8 +122,8 @@ pub fn all(directory: &Path) -> io::Result<(Vec<Record>, Vec<String>)> {
     Ok((records, bad))
 }
 
-/// Writes the record whole or not at all: a reader never sees half of it. It is on the disk when this is done, and
-/// says more than any [`withdraw_now`] before it.
+/// Writes the record atomically, so a reader never sees half of it. The record is on disk when this returns, and it
+/// overrides any earlier [`withdraw_now`].
 pub fn keep(directory: &Path, record: &Record) -> io::Result<()> {
     fs::create_dir_all(directory)?;
     let made = directory.join(format!("{}.new", record.id));
@@ -135,12 +137,13 @@ pub fn keep(directory: &Path, record: &Record) -> io::Result<()> {
     }
 }
 
-/// The folder beside the records that names those withdrawn a moment ago. It leads into memory: a disk may take many
-/// seconds for a record, and a door must close at once.
+/// Directory next to the records that lists improvements withdrawn moments ago. It links to a folder in memory, because
+/// a slow disk can take many seconds to write a record and a door must close at once.
 pub const WITHDRAWN: &str = "withdrawn";
 const IN_MEMORY: &str = "/run/virtax/kinship-withdrawn";
 
-/// Withdraws these before their records say so. [`keep`] must follow for each.
+/// Marks these improvements as withdrawn before their records say so. The caller must then call [`keep`] for each of
+/// them.
 pub fn withdraw_now(directory: &Path, ids: &[String]) -> io::Result<()> {
     let withdrawn = directory.join(WITHDRAWN);
     if !withdrawn.is_dir() {
@@ -184,7 +187,7 @@ mod tests {
     #[test]
     fn a_withdrawal_counts_before_its_record_is_written_and_not_after_the_next() {
         let directory = std::env::temp_dir().join(format!("kinship-withdrawn-{}", std::process::id()));
-        // In the lab this is a link into memory.
+        // On a real server this is a link into memory.
         fs::create_dir_all(directory.join(WITHDRAWN)).unwrap();
         let given = Record { share: 100, ..record() };
         let share = || all(&directory).unwrap().0[0].share;

@@ -1,4 +1,4 @@
-//! Proposer loop: task -> external command -> static gate -> two-stage live judge -> is it faster?
+//! `kinship propose`: task text, external command, static gate, live judging in two stages, and a speed check.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -21,26 +21,26 @@ use crate::scout::{self, Origin, Scout};
 use crate::whereis::{self, Place};
 
 const TASK_TEMPLATE: &str = include_str!("task.txt");
-/// Calls that every version is tried on first: most wrong ones fail here already.
+/// Number of calls in the first, short judging stage. Most wrong versions already fail here.
 const FIRST_CALLS: usize = 40;
-/// Earlier tries that the task text tells of.
+/// Number of earlier tries that the task text describes.
 const TOLD: usize = 4;
 
 pub struct Asked<'a> {
     pub command: &'a str,
-    /// Who the record names as the author; the command itself when not said.
+    /// The author's name for the record. Defaults to the command itself.
     pub author: Option<&'a str>,
     pub tries: usize,
     pub calls: usize,
-    /// Go on after the first accepted version, and take the fastest.
+    /// Continue after the first accepted version and keep the fastest one.
     pub best: bool,
-    /// The most bytes a version may have, so that other functions of the library find room too.
+    /// The maximum size of a version in bytes, which leaves space for other functions of the library.
     pub room: usize,
-    /// Tell of the last tries of an earlier command, too.
+    /// Also describe the last tries of an earlier command.
     pub go_on: bool,
 }
 
-/// The first block between lines of three backticks, else all of it.
+/// Returns the first block between lines of three backticks, or the whole text if there is none.
 fn code_in(answer: &str) -> String {
     let mut lines = answer.lines().skip_while(|line| !line.trim_start().starts_with("```"));
     if lines.next().is_none() {
@@ -67,7 +67,7 @@ fn ask(command: &str, task: &str) -> anyhow::Result<String> {
         .context("the proposer does not start")?;
     let mut stdin = child.stdin.take().context("the proposer has no standard input")?;
     let task = task.to_string();
-    // A proposer that does not read its task, such as `cat mine.c`, is fine.
+    // A command that does not read its task, such as `cat mine.c`, is allowed.
     let writing = std::thread::spawn(move || stdin.write_all(task.as_bytes()));
     let done = child.wait_with_output()?;
     let _ = writing.join();
@@ -78,8 +78,8 @@ fn ask(command: &str, task: &str) -> anyhow::Result<String> {
     }
 }
 
-/// Why a try was refused, for the next task text: sizes and the kind of difference, never an address, a register's
-/// value or memory.
+/// Explains why a try was refused, for the next task text. It mentions sizes and the kind of difference, and never an
+/// address, a register value, or memory contents.
 fn refusal(verdict: &Verdict) -> String {
     let wrong = verdict.different.len() + verdict.not_finished.len();
     let mut text = format!("behaved differently on {wrong} of {} real calls.", verdict.judged);
@@ -95,13 +95,13 @@ fn refusal(verdict: &Verdict) -> String {
     text
 }
 
-/// The number of the last try there is for this function: no try is ever written over.
+/// The number of the most recent try for this function. No try is ever overwritten.
 fn last_try(dir: &Path) -> usize {
     let entries = fs::read_dir(dir).into_iter().flatten().flatten();
     entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok()).max().unwrap_or(0)
 }
 
-/// What the task text tells of this author's last tries before number `first`, from their folders.
+/// Describes this author's last tries before number `first`, based on their folders.
 fn told_before(all: &Path, first: usize, author: &str) -> Vec<String> {
     let told = |number: usize| {
         let read = |name: &str| fs::read_to_string(all.join(number.to_string()).join(name)).ok();
@@ -125,7 +125,7 @@ struct Loop<'a> {
 }
 
 enum Tried {
-    /// How many times faster it is at best.
+    /// The best speedup that was measured.
     Accepted(f64),
     Refused(String),
 }
@@ -139,11 +139,12 @@ impl Loop<'_> {
         verdicts.await?.into_iter().next().context("no verdict")
     }
 
-    /// Gate, a few calls, all calls, speed. Every file of the try is in `dir`.
+    /// Runs the gate, the short judging stage, the full judging stage, and the speed check. Every file of the try is in
+    /// `dir`.
     async fn attempt(&self, dir: &Path, calls: usize) -> anyhow::Result<Tried> {
         let new = dir.join("new.bin");
         let mut gate = gate::check(&dir.join("new.c"), dir, 4096, Some(&self.flags), self.own_check.as_deref())?;
-        // Code that was given out before lies there still, and needs no more room.
+        // Code that was rolled out before is still in the library and needs no more space.
         if gate.passed && gate.bytes > self.room && !edits::lies_there(&self.place, &fs::read(&new)?) {
             gate.passed = false;
             gate.reasons.push(format!("{} bytes, only {} are free", gate.bytes, self.room));
@@ -174,7 +175,7 @@ impl Loop<'_> {
     }
 }
 
-/// Asks for versions of the card's function until one is accepted. Gives its folder, or none.
+/// Asks for versions of the card's function until one is accepted. Returns the folder of the accepted version, if any.
 pub async fn propose(
     control: &Control,
     card: &Card,

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Measure what Kinship does in the lab. Each part adds its numbers to OUT/results.json, and OUT/table.md is written anew.
+"""Measures Kinship in the lab. Each part adds its numbers to OUT/results.json and rewrites OUT/table.md.
 
 Usage:
-  measure.py OUT [part ...]      all parts but judge when none is named
+  measure.py OUT [part ...]      (default: all parts except judge)
 
-judge needs a family that has nothing improved yet, since wrong versions are judged and need room. All other parts need
-adler32_z and crc32_z given out at share 100.
+The judge part needs a family without improvements, because the wrong versions that it judges need free space. All other
+parts need adler32_z and crc32_z at share 100.
 """
 
 import concurrent.futures
@@ -58,7 +58,7 @@ def status():
 
 
 def newest(function):
-    """The improvement of this function that is given out."""
+    """The active improvement of this function."""
     found = [one for one in status() if one["share"] > 0 and one["id"].startswith(function + "-") and not one["counts"]["has_other"]]
     if not found:
         raise SystemExit(f"no improvement of {function} is given out")
@@ -71,7 +71,7 @@ def progress(machine):
 
 
 def rates(machines, times=10):
-    """The middle of `times` readings of each of these machines."""
+    """The median of `times` readings of each of these machines."""
     seen = {"adler": [], "crc": [], "unpack": []}
     for _ in range(times):
         for machine in machines:
@@ -83,7 +83,7 @@ def rates(machines, times=10):
 
 
 def lower():
-    """The improvement the other one rests on: to withdraw it is to withdraw both."""
+    """The improvement that the other one rests on. Withdrawing it withdraws both."""
     records = status()
     ids = [newest("adler32_z"), newest("crc32_z")]
     rests = {one["id"]: one["rests_on"] for one in records}
@@ -99,7 +99,8 @@ def delivery():
         for _ in range(5):
             began = time.monotonic()
             said = subprocess.run([DEMO / "vm/k", "share", first, "0"], capture_output=True, text=True, check=True).stderr
-            # The command also waits for the disk to have the record. When that is slow, it says when the doors were closed.
+            # The command also waits until the record is on disk. If that is slow, it reports separately when the doors
+            # closed.
             closed = re.search(r"doors were closed after ([0-9.]+) s", said)
             back.append(float(closed[1]) if closed else time.monotonic() - began)
             took.append(kinship("share", first, 100)["seconds"])
@@ -109,7 +110,7 @@ def delivery():
 
 
 def restart():
-    """The other way: a new point of a machine that has the faster library, and new forks of it."""
+    """The alternative to Kinship: a new point of a machine that has the faster library, and new forks of it."""
     lib("only 1")
     found = {}
     for count in (n for n in (5, 10) if n <= len(FORKS)):
@@ -130,7 +131,8 @@ def restart():
 
 
 def insert():
-    """From the worker's log: the time between the code's layer and the door's, one insert with its bookkeeping."""
+    """The time between inserting the code layer and the door layer, from the worker's log. It covers one insert and its
+    bookkeeping."""
     log = run("sudo", "journalctl", "-u", "virtax-worker", "--no-pager", "-o", "cat")
     code, took = {}, []
     for line in re.sub(r"\x1b\[[0-9;]*m", "", log).splitlines():
@@ -146,7 +148,7 @@ def insert():
 
 
 def pause():
-    """The longest time a program in the machine is kept from running, with and without improvements coming and going."""
+    """The longest pause of a program in the machine, with and without improvements coming and going."""
     machines = FORKS[:5]
     lib("only 5")
     first, second = lower()
@@ -195,8 +197,8 @@ JUDGED_CALLS = 1000
 
 
 def judge():
-    """Which live calls show each wrong version, in judgements at other moments of the family's work, and how often a
-    judgement of only so many calls would have missed it."""
+    """How many live calls it takes to catch each wrong version, judged at different moments of the family's work. Also
+    how often a shorter judgement would have missed it."""
     lib("only 3")
     found = {}
     with tempfile.TemporaryDirectory() as made:
@@ -204,7 +206,7 @@ def judge():
             card = FUNCTIONS / function / "card.json"
             wrong = sorted((FUNCTIONS / function / "versions").glob("wrong-*.c"))
             for source in wrong:
-                # Owned by the user, so that what root writes there can be deleted.
+                # Create the folder as this user, so that files written there by root can be deleted.
                 (pathlib.Path(made) / source.stem).mkdir()
                 kinship("gate", card, source, "-o", pathlib.Path(made) / source.stem)
             bins = [pathlib.Path(made) / source.stem / "new.bin" for source in wrong]
@@ -248,7 +250,7 @@ def stop():
 
 
 def observer():
-    """What five machines do with `top` running and without, by turns."""
+    """The work of five machines with `top` running and without it, in turns."""
     lib("only 5")
     without, with_it, same = [], [], []
     for _ in range(5):
@@ -302,7 +304,8 @@ def scout():
 
 
 def timeline():
-    """What each running fork unzips, second by second, while the improvements reach one fork, then all."""
+    """The decompression speed of each running fork, second by second, while the improvements reach one fork and then
+    all."""
     lib("only 5")
     machines = FORKS[:5]
     first, second = lower()
@@ -334,7 +337,7 @@ PARTS = {one.__name__: one for one in (delivery, restart, timeline, insert, paus
 
 
 def rows(name, value, before=""):
-    """One line of the table for each number, however deep it lies."""
+    """One table row per number, including nested ones."""
     if isinstance(value, dict) and "runs" in value:
         yield f"| {name} | {before} | {value['middle']} | {value['worst']} | {value['runs']} |"
     elif isinstance(value, dict):

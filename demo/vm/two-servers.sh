@@ -1,16 +1,16 @@
 #!/bin/bash
-# Two small VMs that are one virtax cluster with two workers, for trying an improvement across servers. Runs on the
-# computer that has the lab VM, with that one powered off: both together need its memory. The build comes from it, so
-# fetch that first.
+# Creates two small VMs that form one virtax cluster with two workers, to test improvements across servers. Run it on
+# the computer that hosts the lab VM. Power the lab VM off before `up`, because all three do not fit into memory. The
+# build comes from the lab VM, so run `fetch` before you power it off.
 #
 # Usage:
-#   two-servers.sh fetch    copies the build out of the running lab VM
-#   two-servers.sh up       makes both VMs, a pool that both reach, and the cluster
+#   two-servers.sh fetch    copies the build from the running lab VM
+#   two-servers.sh up       creates both VMs, a shared pool, and the cluster
 #   two-servers.sh a|b 'COMMAND'
-#   two-servers.sh down     powers both off
+#   two-servers.sh down     powers both VMs off
 #
-# Server a has the control and ingress nodes, a worker, and the pool: a file that Linux serves as an NVMe disk over TCP,
-# as virtax's own installer/try/hosts-proof does. b has the second worker.
+# Server a runs the control node, the ingress node, and one worker. It also has the pool: a file that Linux exports as
+# an NVMe disk over TCP, as virtax's own installer/try/hosts-proof does. Server b runs the second worker.
 
 set -euo pipefail
 
@@ -70,7 +70,7 @@ up() {
     for side in a b; do
         until on "$side" true 2> /dev/null; do sleep 3; done
         [ "$(on "$side" uname -r)" = "$kernel" ] || { echo "$side runs another Linux than the module is for" >&2; exit 1; }
-        # The second card, by its address: the cable between the two.
+        # The second network card, found by its address, links the two VMs.
         on "$side" "printf 'network:\n  version: 2\n  ethernets:\n    lan:\n      match: { macaddress: \"52:54:00:4b:49:$([ "$side" = a ] && echo 01 || echo 02)\" }\n      set-name: lan0\n      addresses: [$([ "$side" = a ] && echo '10.77.0.1/24, 10.77.0.3/24' || echo 10.77.0.2/24)]\n' | sudo tee /etc/netplan/60-lan.yaml > /dev/null
             sudo chmod 600 /etc/netplan/60-lan.yaml; sudo netplan apply 2> /dev/null; sudo modprobe nvme-tcp"
     done
@@ -153,7 +153,7 @@ scp -q ~/env ubuntu@10.77.0.2:env; scp -q ~/.local/bin/vx ubuntu@10.77.0.2:vx
 ssh -n ubuntu@10.77.0.2 'mkdir -p .local/bin && mv vx .local/bin/'
 . ~/env; vx node list
 P
-    # The scripts, and where they look for the tool.
+    # Copy the scripts, and put the tool where they expect it.
     for side in a b; do
         rsync -a --delete --mkpath --exclude .git -e "ssh -F $TWO/$side/ssh_config" "$HERE/../.." kin:virtax/kinship/
         on "$side" 'mkdir -p virtax/target/release && ln -sf /usr/local/bin/kinship /usr/local/bin/kinship-twin virtax/target/release/'

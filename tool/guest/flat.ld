@@ -1,4 +1,5 @@
-/* The original, for new code that leaves some calls to it: door.rs aims these jumps when the code gets its place. */
+/* The address of the original function, for new code that passes some calls to it. door.rs redirects these jumps once
+   the final location of the code is known. */
 kinship_old = 0x10000000;
 SECTIONS {
   . = 0;

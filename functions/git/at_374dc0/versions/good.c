@@ -1,6 +1,6 @@
-/* SHA-1 with the processor's own instructions, and a quick test whether a block could belong to a known collision
-   attack: only those go to the original, which decides. Written by hand with Claude, after sha1dc (MIT licence, (C) 2017
-   Marc Stevens and Dan Shumow). NEEDS is made from the 150 conditions of its ubc_check. */
+/* SHA-1 with the CPU's SHA instructions, and a quick test whether a block could belong to a known collision attack.
+   Only such blocks go to the original, which makes the decision. Written by hand with Claude, based on sha1dc (MIT
+   licence, (C) 2017 Marc Stevens and Dan Shumow). NEEDS is generated from the 150 conditions of its ubc_check. */
 #include <immintrin.h>
 #include <stdint.h>
 
@@ -17,8 +17,8 @@ typedef struct {
 
 extern void kinship_old(SHA1_CTX *ctx, const uint32_t block[16]);
 
-/* An attack is possible only while every pair of bits that it needs is as it must be. Each number has the pairs of one
-   attack in one group of 32. */
+/* An attack is possible only if every pair of bits that it needs has the required value. Each number contains the pairs
+   of one attack within one group of 32. */
 static const uint32_t NEEDS[4][32] = {
     { 0x0, 0x0, 0x0, 0x0, 0x8220002, 0x0, 0x441004, 0x0, 0x882008, 0x0, 0x4102, 0x0, 0x28204, 0x0, 0x10040408, 0x0, 0x0, 0x0, 0x288804, 0x0, 0x0, 0x0, 0x44020200, 0x0, 0x88040400, 0x0, 0x81800, 0x0, 0x0, 0x0, 0x0, 0x0 },
     { 0x5010000, 0xa020000, 0x4040000, 0x8080001, 0xa000, 0x12, 0x10005000, 0x24, 0x2000a000, 0x49, 0x50004000, 0x10083, 0xa0008000, 0x120006, 0x50000000, 0x24000c, 0x80046, 0x9c, 0x80000000, 0x110028, 0x230041, 0x460083, 0x0, 0x9c0006, 0x0, 0x28001c, 0x0, 0x410838, 0x1830060, 0x20608c0, 0x51c0080, 0xa380010 },
@@ -51,7 +51,7 @@ static const uint32_t NEEDS[4][32] = {
 #define X(t, u) _mm256_xor_si256(V(t), V(u))
 #define S(x, n) _mm256_slli_epi32(x, n)
 
-/* Whether each of 32 pairs is not as an attack wants it: eight steps for each of a, b, c and d. */
+/* Checks which of 32 pairs do not have the value that an attack needs. Each of a, b, c and d covers eight steps. */
 #define GROUP(number, inverted, a, b, c, d)                                                                         \
     {                                                                                                               \
         __m256i ab = _mm256_packs_epi32(_mm256_srai_epi32(a, 31), _mm256_srai_epi32(b, 31));                        \
@@ -64,7 +64,7 @@ static const uint32_t NEEDS[4][32] = {
 
 static inline uint32_t rol(uint32_t x, int n) { return x << n | x >> (32 - n); }
 
-/* Four steps. The words of a vector go from the highest to the lowest. */
+/* Four steps. The words of a vector run from the highest to the lowest. */
 #define STEPS(i, w, kind)                                                                                           \
     _mm_storeu_si128((__m128i *)(W + 4 * (i)), _mm_shuffle_epi32(w, 0x1b));                                         \
     e = (i) ? _mm_sha1nexte_epu32(e, w) : _mm_add_epi32(e, w);                                                      \
@@ -111,7 +111,7 @@ __attribute__((target("avx2,sha,bmi2"))) void kinship_new(SHA1_CTX *ctx, const u
     EXPAND(w2, w3, w0, w1) STEPS(18, w2, 3)
     EXPAND(w3, w0, w1, w2) STEPS(19, w3, 3)
 
-    /* The states before steps 58 and 65 lie between: two steps on from 56, and one from 64. */
+    /* The states before steps 58 and 65 are not computed directly. They are two steps after 56 and one step after 64. */
     uint32_t a = (uint32_t)_mm_extract_epi32(at56, 3), b = (uint32_t)_mm_extract_epi32(at56, 2);
     uint32_t c = (uint32_t)_mm_extract_epi32(at56, 1), d = (uint32_t)_mm_extract_epi32(at56, 0);
     uint32_t f = rol((uint32_t)_mm_extract_epi32(e56, 3), 30);
@@ -119,7 +119,7 @@ __attribute__((target("avx2,sha,bmi2"))) void kinship_new(SHA1_CTX *ctx, const u
     b = rol(b, 30);
     d += rol(f, 5) + ((a & b) | (c & (a | b))) + 0x8F1BBCDC + W[57];
     a = rol(a, 30);
-    /* Now d, f, a, b, c are what SHA-1 calls a, b, c, d, e. */
+    /* Here d, f, a, b, c are the variables that SHA-1 calls a, b, c, d, e. */
     uint32_t *state = ctx->states[58];
     state[2] = d, state[3] = f, state[4] = a, state[0] = b, state[1] = c;
 

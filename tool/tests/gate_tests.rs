@@ -132,7 +132,7 @@ fn refuses_to_keep_the_address_of_the_original() {
     assert!(!r.passed, "expected refusal: {r:?}");
 }
 
-/// A version that never reports an attack does the same on nearly every call.
+/// A version that never reports an attack behaves the same on nearly every call.
 #[test]
 fn refuses_a_version_that_its_functions_own_check_refuses() {
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../functions/git/at_374dc0");

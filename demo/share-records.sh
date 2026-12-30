@@ -1,15 +1,16 @@
 #!/bin/bash
-# Gives another server of the cluster the records of this one: its worker then brings the layers from the pool that both
-# share, and gives its own machines what the records say. Run it after each change, a withdrawal above all.
+# Copies this server's improvement records to other servers of the cluster. The worker there then loads the layers from
+# the shared pool and updates its own machines. Run this after every change, and always after a withdrawal.
 #
 # Usage:
-#   share-records.sh USER@HOST...    (a user who may use sudo there)
+#   share-records.sh USER@HOST...    (the user needs sudo rights there)
 
 set -euo pipefail
 
 [ $# -gt 0 ] || { echo "usage: $0 USER@HOST..." >&2; exit 2; }
 for server in "$@"; do
-    # A withdrawal that is not in its record yet is noted beside the records, in this server's memory: not to be copied.
+    # Withdrawals that are not in their record yet are noted in this server's memory, next to the records. Do not copy
+    # them.
     rsync -a --delete --exclude withdrawn --exclude '*.new' --rsync-path "sudo rsync" \
         /var/lib/virtax/worker/kinship/ "${server}:/var/lib/virtax/worker/kinship/"
 done

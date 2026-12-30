@@ -1,4 +1,4 @@
-//! Judging goes on after 100% (`kinship watch`): an improvement is withdrawn at the first call that differs.
+//! `kinship watch`: keeps judging improvements after they reach 100%, and withdraws one at the first call that differs.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -24,9 +24,9 @@ pub struct Watched {
     pub last: String,
     pub rounds: u64,
     pub calls: u64,
-    /// Rounds in a row that could not say anything.
+    /// Consecutive rounds that produced no usable verdict.
     pub unjudged: u32,
-    /// The relative the last scout was made from.
+    /// The family machine that the last scout was forked from.
     pub from: Option<String>,
 }
 
@@ -41,11 +41,12 @@ fn save(state: &BTreeMap<String, Watched>) -> anyhow::Result<()> {
     fs::rename(made, WATCH_STATE).with_context(|| format!("writing {WATCH_STATE}"))
 }
 
-/// One round: every improvement that is given out, or those named, on a new scout of each family.
-/// 0: all were the same. 1: one was withdrawn. 3: one could not be judged.
+/// Judges every active improvement, or only the given ones, on a new scout of each family. Returns the exit code. 0: no
+/// differences. 1: an improvement was withdrawn. 3: an improvement could not be judged.
 pub async fn once(control: &Control, ids: &[String], calls: usize, json: bool) -> anyhow::Result<i32> {
     for record in apply::load_all_records()?.iter().filter(|one| one.share > 0 && (ids.is_empty() || ids.contains(&one.id))) {
-        // Without them the machines go on without the improvement, which is no reason to judge none.
+        // If the layers cannot be rebuilt, machines simply run without this improvement. The others must still be
+        // judged.
         if let Err(why) = apply::mend_layers(control, &record.id) {
             eprintln!("{}: {why:#}", record.id);
         }
@@ -91,7 +92,7 @@ async fn judge(
     verdicts.into_iter().next().context("no verdict")
 }
 
-/// Acts on what one judgement came to, and writes it down.
+/// Acts on one verdict and logs it.
 async fn settle(
     control: &Control,
     record: &Record,
@@ -107,7 +108,7 @@ async fn settle(
         let why = format!("differs in {}", verdict.smallest_issue().map(|issue| issue.text()).unwrap_or_default());
         match apply::withdraw(control, id).await {
             Ok(_) => told(apply::log(id, "watch", "withdrawn", json!({ "why": why }))?),
-            // Tried again at the next round if the share is not 0 yet.
+            // If the share is still above 0, the next round tries again.
             Err(failed) => {
                 told(apply::log(id, "watch", "stopped", json!({ "why": why, "withdraw": format!("{failed:#}") }))?);
             }
@@ -139,7 +140,7 @@ async fn settle(
     Ok(output::EXIT_CANNOT_JUDGE)
 }
 
-/// Round after round, until the command is stopped. A round that fails is told, and the next one comes.
+/// Repeats rounds until the command is stopped. A failed round is reported and does not end the loop.
 pub async fn forever(
     control: &Control,
     ids: &[String],

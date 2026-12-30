@@ -52,7 +52,7 @@ pub fn machines() -> anyhow::Result<BTreeMap<String, Region>> {
         .collect())
 }
 
-/// This server's name in the cluster.
+/// The name of this server in the cluster.
 pub fn node() -> anyhow::Result<String> {
     const STORAGE: &str = "/etc/virtax/storage.toml";
     let raw = std::fs::read_to_string(STORAGE).with_context(|| format!("reading {STORAGE}"))?;
@@ -100,13 +100,13 @@ pub fn page(control: &Control, region: &str, number: u64) -> anyhow::Result<Box<
     Ok(bytes)
 }
 
-/// A number below `most`, another one each time.
+/// A pseudo-random number below `most`.
 pub fn random(most: usize) -> usize {
     use std::hash::{BuildHasher, RandomState};
     (RandomState::new().hash_one(0) % most.max(1) as u64) as usize
 }
 
-/// The folder only root may look into: verdicts and calls come from real machines.
+/// Creates the state directory with access for root only. Verdicts and saved calls come from real machines.
 pub fn make_state_dir() -> anyhow::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()

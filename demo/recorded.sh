@@ -1,5 +1,5 @@
 #!/bin/bash
-# Answers a proposer's task with recorded versions, one after the other: recorded.sh COUNTER FILE...
+# Answers the tasks of `kinship propose` with recorded versions, one after another: recorded.sh COUNTER FILE...
 set -euo pipefail
 cat > /dev/null
 turn="$(cat "$1" 2> /dev/null || echo 1)"

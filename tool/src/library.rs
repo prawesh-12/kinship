@@ -18,23 +18,24 @@ pub struct Card {
     #[serde(default)]
     pub size_argument: Option<usize>,
     pub returns: String,
-    /// Whether a call does the same again, once `changes` is as it was: only then it can be timed.
+    /// Whether a second call does the same thing once `changes` is restored. Only then can the function be timed.
     pub repeatable: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<Changes>,
     pub about: String,
-    /// The one build of the library this is about: needed for a function without a name, which is known by its place.
+    /// The build ID that this card is valid for. Required for a function without a name, because it is identified by
+    /// its offset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_id: Option<String>,
 }
 
-/// Bytes that a call changes and reads, so that the next call would do something else.
+/// Bytes that a call both reads and changes, so that the next call would behave differently.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Changes {
-    /// They lie where this argument points to,
+    /// The bytes are in the memory that this argument points to,
     pub argument: usize,
-    /// or where the pointer points to that lies there, this far behind.
+    /// or in the memory that a pointer at this offset of that memory points to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer_at: Option<u64>,
     pub bytes: usize,
@@ -55,13 +56,13 @@ impl Card {
         Ok(card)
     }
 
-    /// The same function of the same file: a program may lie on a disk twice, as git does.
+    /// The same function in another copy of the file. A machine can have the same program at two paths, as with git.
     pub fn is_about(&self, function: &kinship_plan::record::Function) -> bool {
         self.name == function.name && self.file == function.file
     }
 
-    /// Whether `path`, as a running program maps it, is this card's library: programs show the file that
-    /// `libz.so.1` links to, `libz.so.1.3.1`.
+    /// Whether `path`, as mapped by a running program, is this card's library. Programs show the file behind the link
+    /// `libz.so.1`, which is `libz.so.1.3.1`.
     pub fn is_file(&self, path: &str) -> bool {
         is_library(&self.file, path)
     }
@@ -71,7 +72,7 @@ pub fn is_library(named: &str, path: &str) -> bool {
     path.strip_prefix(named).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
-/// How a function is called that the library has no name for: this, and where it begins in the file.
+/// Prefix for a function without a name in the library. The offset of its entry in the file follows.
 pub const UNNAMED: &str = "at_";
 
 #[derive(Debug, Clone)]
@@ -100,8 +101,8 @@ fn strip_symbol_version(name: &str) -> &str {
     name.split('@').next().unwrap_or(name)
 }
 
-/// Where each function begins and how long it is, as the table for unwinding stacks has it: also for the many that
-/// have no name in a shipped library. Nothing when the table is written in another way than gcc and clang do.
+/// The start and length of each function, from the table for stack unwinding (`.eh_frame_hdr`). It also covers the many
+/// functions that have no name in a shipped library. Empty if the table is not in the format that GCC and Clang write.
 fn unwound(file: &object::File<'_>) -> Vec<(u64, u64)> {
     let section = |name: &str| {
         let found = file.section_by_name(name)?;
@@ -111,7 +112,7 @@ fn unwound(file: &object::File<'_>) -> Vec<(u64, u64)> {
         return Vec::new();
     };
     let word = |bytes: &[u8], at: usize| Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
-    // Version 1; the places are 4 bytes each, counted from the table; the number of entries is 4 bytes.
+    // Version 1. Each address is 4 bytes, relative to the table. The number of entries is 4 bytes.
     if table.get(..4) != Some(&[1, 0x1b, 0x03, 0x3b]) {
         return Vec::new();
     }
@@ -119,7 +120,7 @@ fn unwound(file: &object::File<'_>) -> Vec<(u64, u64)> {
     let entry = |number: usize| {
         let begins = at.checked_add_signed(i64::from(word(table, 12 + number * 8)?))?;
         let frame = at.checked_add_signed(i64::from(word(table, 16 + number * 8)?))?.checked_sub(frames_at)? as usize;
-        // Length, the common part's place, where the function begins, and its size.
+        // Length, offset of the common entry, start of the function, and its size.
         Some((begins, word(frames, frame + 12)? as u32 as u64))
     };
     (0..count).map_while(entry).collect()
@@ -213,8 +214,8 @@ impl Library {
             .find(|f| addr >= f.address && addr < f.address + f.size)
     }
 
-    /// Every plain call or jump to `function`, by where it is in the code: found by reading each function from its
-    /// beginning, so that none is seen where there is none.
+    /// The offsets of all plain calls and jumps to `function`. Each function is decoded from its start, so data is
+    /// never mistaken for a call.
     pub fn calls_to(&self, function: &Function) -> anyhow::Result<Vec<usize>> {
         let code = self.segment_bytes()?;
         let mut calls = BTreeSet::new();
@@ -256,7 +257,7 @@ mod tests {
 
     #[test]
     fn functions_without_a_name_are_found_by_the_table_for_unwinding() {
-        // Any library of this computer has both kinds.
+        // Every library on this computer should contain both kinds.
         let Ok(bytes) = std::fs::read("/usr/lib/x86_64-linux-gnu/libz.so.1") else { return };
         let library = Library::parse(bytes).unwrap();
         let unnamed: Vec<_> = library.functions.iter().filter(|one| one.name.starts_with(UNNAMED)).collect();

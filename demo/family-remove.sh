@@ -1,14 +1,14 @@
 #!/bin/bash
-# Remove the family that family.sh made: its machines, their disks, its point, and the improvements it had.
-# The improvements' files are moved aside, to /var/lib/kinship/old/, not deleted. The tries stay. KINSHIP_FAMILY names
-# the family. Another family's improvements are left alone.
+# Removes a family made by family.sh: its machines, their disks, its point, and its improvements. The improvements'
+# files are moved to /var/lib/kinship/old/ and not deleted. The tries stay in place. KINSHIP_FAMILY selects the family.
+# The improvements of other families are not touched.
 
 set -uo pipefail
 
 # shellcheck source=lib.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
-# Its improvements: those over a layer of one of its machines. A layer's name begins with its machine's.
+# This family's improvements are those on a layer of one of its machines. A layer's name starts with the machine's ID.
 mapfile -t improvements < <(for id in "$(jq -r .parent "$FAMILY")" "${forks[@]}"; do
     sudo sh -c "grep -l '\"parent\": \"$id' /var/lib/virtax/worker/kinship/*.json 2>/dev/null"
 done | xargs -rn1 basename -s .json | sort -u)

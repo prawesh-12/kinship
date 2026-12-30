@@ -1,4 +1,5 @@
-//! Gradual rollout (e.g. 5 -> 25 -> 100%) with health monitoring and fresh re-judgement.
+//! `kinship rollout`: gives a version to more and more machines (5, 25, then 100% by default), and checks machine
+//! health and judges new calls at every step.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -17,25 +18,25 @@ use crate::scout;
 use crate::status;
 use crate::whereis;
 
-/// Calls that a version is judged on before every machine gets it, with those of its first verdict. One that is wrong in
-/// 1 call of 330 or more is caught with 95% certainty. `wrong-final` is wrong in 1 of 190: 300 calls miss it once in
-/// 5 times, and 1,000 once in 200.
+/// The number of judged calls a version needs before every machine gets it, including those of its first verdict. This
+/// catches a version that is wrong in 1 of 330 calls with 95% certainty. `wrong-final` is wrong in 1 of 190 calls. 300
+/// calls miss it once in 5 times, and 1,000 calls once in 200 times.
 const BEFORE_ALL: usize = 1000;
 
 pub struct Plan<'a> {
     pub steps: &'a [u8],
     pub minutes: u64,
-    /// Run inside every machine that has it, and must end with 0.
+    /// Command to run inside every machine that has the version. It must exit with 0.
     pub check: Option<&'a str>,
     pub calls: usize,
-    /// Give out code without a verdict that vouches for it: only to see that the rollout stops it.
+    /// Rolls out code that has no passing verdict. Used only to test that the rollout stops a wrong version.
     pub unjudged: bool,
-    /// A machine of the family to give it to: the family that is worked on when none.
+    /// The family machine to start from. Defaults to the current family.
     pub machine: Option<&'a str>,
 }
 
-/// Gives the code in `dir` (`new.bin`, `verdict.json`) to more and more machines. Whatever goes wrong on the way,
-/// it is withdrawn, and the error says so.
+/// Rolls out the code in `dir` (`new.bin` and `verdict.json`) step by step. If anything fails on the way, the version
+/// is withdrawn and the error says so.
 pub async fn rollout(control: &Control, card: &Card, dir: &Path, plan: &Plan<'_>) -> anyhow::Result<String> {
     ensure!(!plan.steps.is_empty(), "a rollout needs at least one step");
     let verdict = dir.join("verdict.json");
@@ -50,7 +51,7 @@ pub async fn rollout(control: &Control, card: &Card, dir: &Path, plan: &Plan<'_>
     }
     let author = std::fs::read_to_string(dir.join("author.txt")).unwrap_or_else(|_| "unknown".into());
     let verdict = (!plan.unjudged).then_some(verdict.as_path());
-    // Share 0: only its id says which machines are chosen.
+    // Starts at share 0. The new ID is needed to know which machines are selected at each step.
     let new = dir.join("new.bin");
     let applied = apply::apply(control, card, &new, 0, None, author.trim(), verdict, plan.unjudged, plan.machine).await?;
     let id = applied.id;
@@ -69,13 +70,13 @@ pub async fn rollout(control: &Control, card: &Card, dir: &Path, plan: &Plan<'_>
     }
 }
 
-/// How many running relatives a share gives it to.
+/// How many running machines of the family get it at this share.
 fn reached(records: &[Record], record: &Record, relatives: &[String], share: u8) -> usize {
     let tried = Record { share, ..record.clone() };
     relatives.iter().filter(|machine| status::should_have(records, &tried, machine)).count()
 }
 
-/// The smallest share from `least` up that gives it to one running relative.
+/// The smallest share, starting at `least`, that reaches at least one running machine.
 fn reaching(records: &[Record], record: &Record, relatives: &[String], least: u8) -> u8 {
     (least..100).find(|share| reached(records, record, relatives, *share) > 0).unwrap_or(100)
 }
@@ -90,7 +91,8 @@ async fn steps(control: &Control, card: &Card, id: &str, plan: &Plan<'_>, mut ju
         let relatives = scout::relatives(&record.parent)?;
         let used = reaching(&records, record, &relatives, *step);
         let now = reached(&records, record, &relatives, used);
-        // A step that reaches no other machine shows nothing new. The last one always comes: it is also for those asleep.
+        // A step that reaches no new machine tells nothing, so it is skipped. The last step always runs, because it
+        // also covers machines that are asleep.
         if now == had && number + 1 < plan.steps.len() {
             continue;
         }
@@ -129,7 +131,7 @@ async fn steps(control: &Control, card: &Card, id: &str, plan: &Plan<'_>, mut ju
     Ok(())
 }
 
-/// Keeps and logs a verdict at `share`. Gives how many calls it judged, or why the rollout ends here.
+/// Saves and logs the verdict at `share`. Returns the number of judged calls, or the reason to stop the rollout.
 fn passed(id: &str, share: u8, verdict: &Verdict) -> anyhow::Result<usize> {
     let file = apply::improvement_dir(id).join(format!("verdict-{share}.json"));
     std::fs::write(&file, serde_json::to_vec_pretty(verdict)?)?;
@@ -145,7 +147,8 @@ fn passed(id: &str, share: u8, verdict: &Verdict) -> anyhow::Result<usize> {
     Ok(verdict.judged)
 }
 
-/// Judges what was given out on fresh calls of a new scout, from a relative that is not `not`. Gives that relative.
+/// Judges the rolled-out version on new calls. The scout is forked from a family machine other than `not`, which is
+/// returned.
 async fn judge_again(
     control: &Control,
     card: &Card,

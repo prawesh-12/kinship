@@ -1,6 +1,7 @@
 #!/bin/bash
-# For measuring, on the computer that runs the lab VM: gives each of the VM's processors one of the computer's fast ones,
-# as long as there are, so that a job does not get slower because it was moved. `pin.sh off` undoes it.
+# Pins each vCPU of the lab VM to one fast core, as long as there are enough fast cores. Otherwise a measurement can get
+# slower just because Linux moved the job to a slow core. Run it on the computer that hosts the VM. `pin.sh off` undoes
+# it.
 
 set -euo pipefail
 
@@ -20,7 +21,7 @@ if [ "${1:-}" = off ]; then
     for thread in "${threads[@]}"; do taskset -pc "0-$(($(nproc) - 1))" "$thread" > /dev/null; done
     exit
 fi
-# One thread of each core, the fastest cores first.
+# One thread per core, fastest cores first.
 mapfile -t cores < <(for cpu in /sys/devices/system/cpu/cpu[0-9]*; do
     first="$(cut -d, -f1 "$cpu/topology/thread_siblings_list" | cut -d- -f1)"
     [ "cpu$first" = "$(basename "$cpu")" ] && echo "$(cat "$cpu/cpufreq/cpuinfo_max_freq") $first"

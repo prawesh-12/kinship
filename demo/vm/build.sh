@@ -27,7 +27,7 @@ if [ $# -gt 0 ]; then
     exec cargo build --release "${@/#/-p=}"
 fi
 
-# cargo does not see that another Linux runs than the module was built for.
+# cargo does not notice when the running kernel is different from the one the module was built for.
 if [ -f target/release/virtax_host.ko ] && [[ "$(modinfo -F vermagic target/release/virtax_host.ko)" != "$(uname -r) "* ]]; then
     cargo clean --release -p virtax-host-module
 fi

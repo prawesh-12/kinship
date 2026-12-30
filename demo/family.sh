@@ -1,18 +1,18 @@
 #!/bin/bash
-# Create a parent machine, capture a snapshot point, and spawn forks from it.
-# Writes metadata (point, frozen disk, network, parent, forks) to ~/family.json, or ~/family-WORK.json.
+# Creates a parent machine, takes a snapshot point of it, and creates forks from that point.
+# Writes the IDs (point, frozen disk, network, parent, forks) to ~/family.json or ~/family-WORK.json.
 #
 # Usage:
-#   family.sh [fork_count] [work]    (default: 10, and the checksum loop of parent.sh)
-#     agent   what a coding agent's machine does: pip, git, archives, tests
-#     data    web pages from .warc.gz to clean text without duplicates
-#     rl      the image of a coding task, waiting for rollouts
+#   family.sh [fork_count] [work]    (default: 10 forks that run the checksum loop of parent.sh)
+#     agent   the work of a coding agent: pip, git, archives, tests
+#     data    turn web pages from .warc.gz files into clean text without duplicates
+#     rl      the image of a coding task, from which rollouts are forked
 #
 # Optional env vars:
-#   MEMORY  RAM per machine (default: 512M, and 768M for a work)
-#   AWAKE   How many forks of a work are left awake (default: 2)
-#   ON      The worker to make its machines on, where a cluster has several
-#   NAME    A name of its own for the family, so that there can be two of one work
+#   MEMORY  RAM per machine (default: 512M, or 768M for a named work)
+#   AWAKE   Number of forks of a named work that stay awake (default: 2)
+#   ON      The worker to create the machines on, in a cluster with several workers
+#   NAME    A separate name for the family, so that two families can have the same work
 
 set -euo pipefail
 
@@ -31,7 +31,7 @@ if [ -f "$OUTPUT_FILE" ]; then
     exit 1
 fi
 
-# virtax makes no disk, and says nothing, while the worker has less than this free.
+# Below this much free space on the worker, virtax creates no disks and reports no error.
 free_gb="$(df --output=avail -BG / | tail -1 | tr -dc 0-9)"
 if [ "$free_gb" -lt 22 ]; then
     echo "Only ${free_gb} GB are free, and virtax waits below 20. Remove ~/virtax/target/virtax-try, or old files of cargo." >&2

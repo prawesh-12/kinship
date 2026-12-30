@@ -48,8 +48,8 @@ pub fn improvement_dir(id: &str) -> PathBuf {
     PathBuf::from(IMPROVEMENTS).join(id)
 }
 
-/// Appends one JSON line to `/var/lib/kinship/improvements/<id>/log.txt`: when, who, which, `what`, and `more`.
-/// Gives the line back.
+/// Appends one JSON line to `/var/lib/kinship/improvements/<id>/log.txt` with the time, the user, the improvement,
+/// `what`, and `more`. Returns the line.
 pub fn log(id: &str, by: &str, what: &str, more: serde_json::Value) -> anyhow::Result<serde_json::Value> {
     use std::io::Write;
     let mut line = serde_json::json!({ "when": output::now(), "by": by, "id": id, "what": what });
@@ -74,8 +74,8 @@ pub fn load_all_records() -> anyhow::Result<Vec<Record>> {
     Ok(records)
 }
 
-/// Waits up to `timeout` until every running relative is as the records want it. How many have `id`, of how many
-/// that run, and the seconds it took.
+/// Waits up to `timeout` until every running family machine matches the records. Returns how many machines have `id`,
+/// how many are running, and the seconds it took.
 pub fn wait_settled(control: &Control, id: &str, timeout: Duration) -> anyhow::Result<(usize, usize, f64)> {
     let start = Instant::now();
     loop {
@@ -90,7 +90,7 @@ pub fn wait_settled(control: &Control, id: &str, timeout: Duration) -> anyhow::R
     }
 }
 
-/// Reads a verdict that is to vouch for the code with this SHA-256, and refuses one that does not.
+/// Reads a verdict and checks that it accepts the code with this SHA-256.
 fn vouched(verdict: &Path, sha256: &str) -> anyhow::Result<String> {
     let raw = fs::read_to_string(verdict).with_context(|| format!("reading verdict {}", verdict.display()))?;
     let found: serde_json::Value =
@@ -101,11 +101,11 @@ fn vouched(verdict: &Path, sha256: &str) -> anyhow::Result<String> {
     Ok(raw)
 }
 
-/// Apply a compiled `new.bin` for `card` to the family of `machine`, or to the one that is worked on:
-/// 1. Validates verdict (unless `--unjudged`).
-/// 2. Writes record with share 0 to reserve layer names.
-/// 3. Builds code and door layers over the parent chain.
-/// 4. Updates record to target share and waits for convergence.
+/// Applies a compiled `new.bin` for `card` to the family of `machine`, or to the current family:
+/// 1. Validates the verdict (unless `--unjudged` is given).
+/// 2. Writes a record with share 0 to reserve the layer names.
+/// 3. Builds the code layer and the door layer above the parent.
+/// 4. Sets the requested share in the record and waits until the machines match it.
 #[allow(clippy::too_many_arguments)]
 pub async fn apply(
     control: &Control,
@@ -158,7 +158,7 @@ pub async fn apply(
     if let Some(live) = same.iter().find(|one| one.share > 0) {
         bail!("{} has this very code already, and is at share {}", live.id, live.share);
     }
-    // It was given before, and withdrawn: its layers are here still.
+    // This code was rolled out and withdrawn before, so its layers still exist.
     if let Some(before) = same.first().copied().filter(|one| hides(&records, one).is_none()) {
         if let Some(raw) = verdict_raw {
             fs::write(improvement_dir(&before.id).join("verdict.json"), raw)?;
@@ -233,7 +233,7 @@ pub async fn apply(
         return Err(err);
     }
 
-    // 3. Archive artifacts for `watch` and `cycle`: nothing is given out that cannot be judged again.
+    // 3. Save the files that `watch` and `cycle` need. Code that cannot be judged again must never be rolled out.
     host::make_state_dir()?;
     let dir = improvement_dir(&id);
     fs::create_dir_all(&dir)?;
@@ -245,7 +245,7 @@ pub async fn apply(
         fs::write(dir.join("verdict.json"), raw)?;
     }
 
-    // 4. Publish requested share.
+    // 4. Set the requested share.
     rec.share = share.min(100);
     record::keep(records_dir, &rec)?;
 
@@ -263,8 +263,8 @@ pub async fn apply(
     })
 }
 
-/// The improvement of another function that is over `record` in the same page and was made without its door: opening
-/// the door again would change nothing, since the higher layer hides it.
+/// Finds an improvement of a different function that sits above `record` in the same page and was built without its
+/// door. Opening the door again would then have no effect, because the higher layer hides it.
 fn hides<'a>(records: &'a [Record], record: &Record) -> Option<&'a Record> {
     let doors: Vec<u64> = record.edits.iter().filter(|edit| is_door(edit)).map(|edit| edit.page).collect();
     records.iter().find(|one| {
@@ -277,14 +277,15 @@ fn hides<'a>(records: &'a [Record], record: &Record) -> Option<&'a Record> {
     })
 }
 
-/// Makes the layers of `id` again that this server's module does not have, from what the record says of every byte. The
-/// pool drops a layer that no machine has, and a restart empties the module: then only the record is left. A door that is
-/// made again gets a new name, and so does the one of `id` when it `opens`. Gives the records that changed, to be kept.
+/// Rebuilds layers of `id` that this server's module no longer has. The record contains every byte that is needed. The
+/// pool drops a layer that no machine has, and a restart clears the module, so the record can be the only copy left. A
+/// rebuilt door gets a new name, and so does the door of `id` when it `opens`. Returns the records that changed, which
+/// the caller must save.
 fn restore(control: &Control, records: &mut [Record], id: &str, opens: bool) -> anyhow::Result<Vec<usize>> {
     let record = records.iter().find(|one| one.id == id).with_context(|| format!("unknown improvement id: {id}"))?.clone();
     let machines = host::machines()?;
     let Some(relative) = machines.values().find(|region| region.under.contains(&record.parent)) else {
-        // Nobody here needs them now, and there is nothing to make them over.
+        // No machine here needs these layers now, and the layers to build them on are missing too.
         return Ok(Vec::new());
     };
     let mut below: Vec<String> = relative.under.iter().filter(|layer| !layer.starts_with("kin-")).cloned().collect();
@@ -294,7 +295,8 @@ fn restore(control: &Control, records: &mut [Record], id: &str, opens: bool) -> 
     lower.sort_by_key(|at| records[*at].order);
     let mut changed = Vec::new();
     for at in lower {
-        // Of a lower one, the code always, and the door where this one was made over it.
+        // A lower improvement always contributes its code. Its door is included only if this improvement was built on
+        // it.
         let one = &mut records[at];
         let has_door = one.id == record.id || record.rests_on.contains(&one.id);
         for number in 0..if has_door { 2 } else { 1 } {
@@ -322,8 +324,8 @@ fn restore(control: &Control, records: &mut [Record], id: &str, opens: bool) -> 
     Ok(changed)
 }
 
-/// Makes the code layers in `chain` again that this server's module does not have. A withdrawn one stays in every chain
-/// that is made later, but after a restart no machine that is awake may have it.
+/// Rebuilds the code layers in `chain` that this server's module no longer has. The code layer of a withdrawn
+/// improvement stays part of every later chain, but after a restart there may be no running machine that has it.
 pub fn make_lost_code(control: &Control, of_parent: &[&Record], chain: &[String]) -> anyhow::Result<()> {
     for (at, layer) in chain.iter().enumerate() {
         let Some(record) = of_parent.iter().find(|one| one.layers[0] == *layer) else { continue };
@@ -337,7 +339,7 @@ pub fn make_lost_code(control: &Control, of_parent: &[&Record], chain: &[String]
     Ok(())
 }
 
-/// Makes what is lost of `id`, which is given out, again. Without it the machines go on without the improvement.
+/// Rebuilds the missing layers of the active improvement `id`. Without them, machines run without the improvement.
 pub fn mend_layers(control: &Control, id: &str) -> anyhow::Result<()> {
     let _lock = Lock::acquire(Duration::from_secs(60))?;
     let mut records = load_all_records()?;
@@ -347,7 +349,7 @@ pub fn mend_layers(control: &Control, id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Update an existing record's share (0–100) and wait for relatives to converge.
+/// Changes the share (0 to 100) of an existing record and waits until the running machines match it.
 pub async fn set_share(control: &Control, id: &str, share: u8) -> anyhow::Result<(usize, usize, f64)> {
     if share == 0 {
         let start = Instant::now();
@@ -368,18 +370,18 @@ pub async fn set_share(control: &Control, id: &str, share: u8) -> anyhow::Result
     }
     record::keep(Path::new(RECORDS), &records[at])?;
     let mut settled = wait_settled(control, id, Duration::from_secs(60))?;
-    // A machine that wrote to such a page itself sees no layer there.
+    // A machine that wrote to such a page has its own copy, which hides the layer.
     if !status::fix(control, &records, id).await?.is_empty() {
         settled = wait_settled(control, id, Duration::from_secs(5))?;
     }
-    // What rests on it and is given out comes back with it.
+    // Improvements that rest on this one and are still active come back with it.
     for higher in resting_on(&records, id).iter().skip(1) {
         wait_settled(control, higher, Duration::from_secs(60))?;
     }
     Ok(settled)
 }
 
-/// `id` and every improvement that rests on it, the highest last.
+/// `id` and every improvement that rests on it, highest last.
 pub fn resting_on(records: &[Record], id: &str) -> Vec<String> {
     let mut found = vec![id.to_string()];
     let mut next = 0;
@@ -394,10 +396,10 @@ pub fn resting_on(records: &[Record], id: &str) -> Vec<String> {
     found
 }
 
-/// Waits until no running machine has a door of `ids`, and mends those that have a copy of their own. Gives what is open
-/// still.
+/// Waits until no running machine has a door of `ids`, and repairs machines that have their own copy of the page.
+/// Returns the doors that are still open.
 async fn close(control: &Control, records: &[Record], ids: &[String]) -> anyhow::Result<Vec<String>> {
-    // The worker takes a door out in a moment. Where a machine has its own copy of the page only `fix` can.
+    // The worker removes a door within moments. If a machine has its own copy of the page, only `fix` can remove it.
     for id in ids {
         wait_settled(control, id, Duration::from_secs(1))?;
         status::fix(control, records, id).await?;
@@ -415,8 +417,8 @@ async fn close(control: &Control, records: &[Record], ids: &[String]) -> anyhow:
     Ok(left)
 }
 
-/// Withdraws an improvement and every one that rests on it, and waits until no running machine has a door of them.
-/// Gives those that were open. An error means that a machine still has a door.
+/// Withdraws an improvement and everything that rests on it, and waits until no running machine has any of their doors.
+/// Returns the improvements that were active. An error means that a machine still has a door.
 pub async fn withdraw(control: &Control, id: &str) -> anyhow::Result<Vec<String>> {
     let _lock = Lock::acquire(Duration::from_secs(60))?;
     let mut records = load_all_records()?;
@@ -425,13 +427,13 @@ pub async fn withdraw(control: &Control, id: &str) -> anyhow::Result<Vec<String>
     }
     let all = resting_on(&records, id);
     let withdrawn = records.iter().filter(|one| all.contains(&one.id) && one.share > 0).map(|one| one.id.clone()).collect();
-    // From here on the worker takes the doors out, whatever happens to this command.
+    // From here on the worker removes the doors, even if this command is interrupted.
     record::withdraw_now(Path::new(RECORDS), &all)?;
     for record in records.iter_mut().filter(|one| all.contains(&one.id)) {
         record.share = 0;
     }
     let kept: Vec<Record> = records.iter().filter(|one| all.contains(&one.id)).cloned().collect();
-    // The disk may take its time meanwhile.
+    // The disk write may take longer than closing the doors.
     let keeping = std::thread::spawn(move || kept.iter().try_for_each(|one| record::keep(Path::new(RECORDS), one)));
     let start = Instant::now();
     let closed = close(control, &records, &all).await;

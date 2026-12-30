@@ -68,7 +68,7 @@ impl State {
         })
     }
 
-    /// The same state with other registers.
+    /// The same state with different general registers.
     pub fn with_regs(&self, regs: &kvm_regs) -> Self {
         // SAFETY: `kvm_regs` is a plain C struct without padding, read as bytes.
         let bytes = unsafe { std::slice::from_raw_parts((regs as *const kvm_regs).cast::<u8>(), size_of::<kvm_regs>()) };

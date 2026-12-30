@@ -1,9 +1,10 @@
-//! The door on a library as Ubuntu ships it: this process gives its own adler32_z a new version, uses it, and takes it back.
+//! Tests a door on a library as Ubuntu ships it: this process switches its own adler32_z to a new version, uses it, and
+//! switches it back.
 use kinship_plan::door::{Edit, redirect};
 
 type Adler = unsafe extern "C" fn(libc::c_ulong, *const u8, libc::size_t) -> libc::c_ulong;
 
-/// The start of the library's code in this process, and how many whole pages of it are mapped.
+/// The start address of the library's code in this process, and the number of whole pages that are mapped.
 fn mapped(address: usize) -> (usize, usize) {
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
     maps.lines()

@@ -1,5 +1,6 @@
 #!/bin/bash
-# suite.sh <virtax checkout> [test name filter]: the module's memory suite in its own throwaway VM. Nothing is loaded on this computer.
+# suite.sh <virtax checkout> [test name filter]: runs the host module's memory tests in a separate, temporary VM.
+# Nothing is loaded into the kernel of this computer.
 set -euo pipefail
 lab=$(cd "$(dirname "$0")" && pwd)
 export VIRTAX_TRY_FILTER=${2:-}

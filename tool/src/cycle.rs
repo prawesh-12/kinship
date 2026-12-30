@@ -1,5 +1,5 @@
-//! The whole loop in one command: observe -> propose -> rollout -> spread -> judge again. Every decision is made by the
-//! single commands.
+//! `kinship cycle`: the whole loop in one command. It profiles, proposes, rolls out, spreads, and judges again. The
+//! individual commands make all decisions.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,13 +14,14 @@ use crate::propose::{self, Asked};
 use crate::rollout::{self, Plan};
 use crate::{output, spread, watch};
 
-/// The folder with what is known about each function.
+/// The folder with the cards of all functions.
 pub fn functions() -> PathBuf {
     let home = std::env::var("KINSHIP_HOME").map_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), PathBuf::from);
     home.join("functions")
 }
 
-/// Every card there is, with its path. One that cannot be read is an error: a function without a card gets no door.
+/// Reads every card and returns it with its path. An unreadable card is an error, because its function could get no
+/// door.
 pub fn all_cards() -> anyhow::Result<Vec<(PathBuf, Card)>> {
     let all = functions();
     let mut cards = Vec::new();
@@ -36,8 +37,8 @@ pub fn all_cards() -> anyhow::Result<Vec<(PathBuf, Card)>> {
     Ok(cards)
 }
 
-/// The card for a line of `top`. The library's file may have a longer name than its card says, and a program may lie on
-/// the disk twice, as git does: then the card is made out to the copy that is hot.
+/// Finds the card for a line of `top`. The library's file can have a longer name than the card says. A machine can also
+/// have a program at two paths, as with git. Then the returned card points to the hot copy.
 fn card_for(line: &TopLine) -> anyhow::Result<Option<(PathBuf, Card)>> {
     let of_it = all_cards()?.into_iter().filter(|(_, card)| Some(&card.name) == line.function.as_ref());
     let mut found = None;
@@ -52,8 +53,8 @@ fn card_for(line: &TopLine) -> anyhow::Result<Option<(PathBuf, Card)>> {
     Ok(found)
 }
 
-/// Up to `rounds` improvements, each of the function that is hottest by then, and offered to the other families too when
-/// `to_all`. Gives how many there were.
+/// Makes up to `rounds` improvements, each time for the hottest function. With `to_all`, each one is also offered to
+/// the other families. Returns the number of improvements made.
 #[allow(clippy::too_many_arguments)]
 pub async fn cycle(
     control: &Control,
@@ -74,7 +75,7 @@ pub async fn cycle(
                 eprintln!("round {round}: {stage} {}: {result}", function.unwrap_or(""));
             }
         };
-        // Agents go from one kind of work to another within seconds.
+        // An agent switches between kinds of work within seconds, so a short sample would be misleading.
         let report = observe::top(control, &observe::Asked { seconds: 60, rate: 100, family: None, by_program: false }).await?;
         let hot: Vec<_> = report.lines.iter().filter(|line| line.share >= min_share && line.function.is_some()).collect();
         tell("top", None, &hot.iter().filter_map(|line| line.function.as_deref()).collect::<Vec<_>>().join(", "));
@@ -119,7 +120,7 @@ pub async fn cycle(
         }
     }
     if !given.is_empty() {
-        // Says of each what it finds, and withdraws one that differs.
+        // Reports the result for each improvement, and withdraws one that differs.
         let code = watch::once(control, &given, plan.calls, json).await?;
         ensure!(code == output::EXIT_OK, "judging again what was given out ended with {code}");
     }

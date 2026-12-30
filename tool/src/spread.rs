@@ -1,6 +1,6 @@
-//! One improvement for many families: each other family here with the same library, and each other copy of the file in
-//! a family, gets its own two layers, after a live check on calls of its own. The first verdict saves the writing, and
-//! never stands in for that check.
+//! `kinship spread`: offers one improvement to other families. Each family on this server with the same build of the
+//! library gets its own two layers, and so does each extra copy of the file within a family. The code is reused, but it
+//! is judged again on that family's own live calls.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -22,22 +22,22 @@ use crate::rollout::{self, Plan};
 use crate::scout::{self, Origin};
 use crate::whereis;
 
-/// What came of one family.
+/// The result for one family.
 #[derive(Debug, Clone, Serialize)]
 pub struct Family {
-    /// Its lowest layer, which no other family has.
+    /// The family's lowest layer, which no other family shares.
     pub base: String,
-    /// The file there: a program may lie on a disk twice.
+    /// The path of the file in this family. A machine can have the same program at two paths.
     pub file: String,
     pub machines: usize,
-    /// The improvement it has now, when it got one.
+    /// The improvement the family has now, if it got one.
     pub id: Option<String>,
-    /// Whether it could not be said if the code is right there: not a refusal.
+    /// True if the code could not be judged here. That is different from being refused.
     pub not_judged: bool,
     pub result: String,
 }
 
-/// Gives the code of `id` to every other running family that has the same build of the library.
+/// Offers the code of `id` to every other running family that has the same build of the library.
 pub async fn spread(control: &Control, id: &str, plan: &Plan<'_>) -> anyhow::Result<Vec<Family>> {
     let records = apply::load_all_records()?;
     let record = records.iter().find(|one| one.id == id).with_context(|| format!("unknown improvement id: {id}"))?;
@@ -82,13 +82,14 @@ pub async fn spread(control: &Control, id: &str, plan: &Plan<'_>) -> anyhow::Res
     Ok(found)
 }
 
-/// The files of this name in the family's memory: at the record's own path, and at any other.
+/// The paths in the family's memory where this file appears: the path in the record, and any other path with the same
+/// name.
 async fn copies(record: &Record, base: &str, machine: &str) -> anyhow::Result<BTreeSet<String>> {
     let own = Path::new(&record.function.file);
     let mut files = BTreeSet::new();
     for line in atlas::of_family(base, machine).await? {
         let there = Path::new(&line.file);
-        // The card's libz.so.1 is a link to the file that is mapped, libz.so.1.3.1.
+        // The card says libz.so.1, which is a link to the file that is mapped, libz.so.1.3.1.
         if library::is_library(&record.function.file, &line.file) {
             files.insert(record.function.file.clone());
         } else if there.file_name() == own.file_name() {
@@ -133,14 +134,14 @@ async fn give(
         fs::copy(from.join(name), dir.join(name)).with_context(|| format!("copying {name} of {}", record.id))?;
     }
     let scout = scout::get(Origin::FamilyOf(machine)).await?;
-    // The code might run here all the same. But virtax may move such a machine to a server that lacks it.
+    // The code might still run on this server, but virtax can move such a machine to a server without the feature.
     let shown = scout::cpu_flags(&scout)?;
     let hidden: Vec<String> = gate::needs(&dir.join("new.bin"))?.into_iter().filter(|need| !shown.contains(need)).collect();
     ensure!(hidden.is_empty(), "its machines are not shown {}, which the code needs", hidden.join(", "));
     let candidates = [Candidate::new(&place, &dir.join("new.bin"))?];
     let verdicts = capture::judge(control, &card, &place, &records, &scout, &candidates, plan.calls, 0).await;
     drop(scout);
-    // A family that never calls it cannot be judged. That is no refusal.
+    // A family that never calls the function cannot be judged. That is not a refusal.
     let verdict = verdicts.map_err(|why| output::CannotJudge(format!("{why:#}")))?;
     let verdict = verdict.into_iter().next().context("no verdict")?;
     eprintln!("  {}", verdict.text());
@@ -166,7 +167,7 @@ pub fn format(families: &[Family]) -> String {
     families.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
-/// 0: every other family has it. 3: one could not be judged. 1: one was left out for another reason.
+/// Exit code. 0: every other family has it. 3: one could not be judged. 1: one was left out for another reason.
 pub fn exit_code(families: &[Family]) -> i32 {
     let out = |one: &&Family| one.id.is_none();
     match families.iter().filter(out).map(|one| one.not_judged).reduce(|all, one| all && one) {

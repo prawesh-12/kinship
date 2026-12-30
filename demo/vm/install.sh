@@ -1,6 +1,6 @@
 #!/bin/bash
-# Install the pinned virtax release in the lab VM, or move the lab to it. Runs in the VM.
-# Every machine must be hibernated or stopped first.
+# Installs the pinned virtax release in the lab VM, or updates the lab to it. Run it in the VM.
+# All machines must be hibernated or stopped first.
 #
 # Usage:
 #   install.sh [version]
@@ -14,7 +14,7 @@ LAB_DIR="$HOME/virtax-one"
 outside="$(ip -json route show default | jq -r '.[0].dev')"
 address="$(ip -json -4 address show dev "$outside" | jq -r '.[0].addr_info[0].local')"
 
-# Three families and a build do not fit into 8 GB at every moment.
+# Three families and a build together sometimes need more than 8 GB.
 if [ ! -f /swap ]; then
     sudo fallocate -l 4G /swap
     sudo chmod 600 /swap
@@ -53,7 +53,7 @@ if [ ! -f cluster.toml ]; then
 fi
 sed -i "s/^version = .*/version = \"${VERSION}\"/" cluster.toml
 
-# The installer reaches every server over SSH, also the one it runs on.
+# The installer connects to every server over SSH, including the one it runs on.
 [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
 grep -qxF "$(cat ~/.ssh/id_ed25519.pub)" ~/.ssh/authorized_keys || cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
 ssh -o StrictHostKeyChecking=accept-new "$(id -un)@${address}" 'sudo -n true'
@@ -68,7 +68,7 @@ export VIRTAX_API=${address} PATH=\$HOME/.local/bin:/usr/local/bin:\$PATH
 export VIRTAX_API_KEY=\$(cat ~/virtax-one/.virtax-state/api-key)
 EOF
 
-# swap.sh keeps the released files in ~/release. Those of an older release must not come back.
+# swap.sh keeps the released files in ~/release. Files from an older release must not be restored from there.
 if [ -d ~/release ]; then
     mv ~/release "$HOME/release-before-${VERSION}-$(date +%s)"
 fi

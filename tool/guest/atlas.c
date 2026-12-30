@@ -1,9 +1,10 @@
-/* atlas: which page of this machine's memory holds which piece of which file.
-     atlas                 every program's mapped code: one line per page
-     atlas FILE [ADDR..]   the pages of FILE that hold these file offsets (all pages without any)
-   A line is: <page number> <file offset> <pid or -> <address in that program or -> <pinned|loose> <file>
-   pinned: Linux will not drop the page when memory runs short (mlock). Only such pages may be changed from outside.
-   Runs inside a scout, as root. Pages that are not in memory are left out: nothing is loaded by asking. */
+/* atlas: shows which page of this machine's memory holds which part of which file.
+     atlas                 the mapped code of every program, one line per page
+     atlas FILE [ADDR..]   the pages of FILE that hold these file offsets (default: all pages)
+   Output: <page number> <file offset> <pid or -> <address in that program or -> <pinned|loose> <file>
+   pinned means that Linux does not drop the page when memory is low (mlock). Only such pages can be changed from
+   outside.
+   Runs inside a scout, as root. Pages that are not in memory are skipped, and asking does not load them. */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <fcntl.h>

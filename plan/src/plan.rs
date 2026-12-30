@@ -1,32 +1,36 @@
-//! Which shared layers a machine should have under it, given the improvements that are wanted.
+//! Decides which shared layers a machine should have, given the improvements that are wanted.
 //!
-//! Layers are whole pages. So when two improvements change the same page, the higher one hides the lower one there.
+//! A layer holds whole pages. If two improvements change the same page, the higher layer hides the lower one there.
 //! Five rules keep that safe:
-//! 1. Every layer is made over all the code layers below it, also those of withdrawn improvements ([`below`]).
-//! 2. A code layer never leaves a running machine: a thread may be inside it. Only the door is taken out.
-//! 3. Who has an improvement has all the code layers below it, too.
-//! 4. An improvement whose pages hold another one's door rests on it, and goes when that one goes ([`rests_on`]).
-//! 5. A door has a new name each time it opens: `x.door`, `x.door.2` and so on. Virtax uses the name of a layer once:
-//!    when nobody has a door any more the pool drops it, and one saved again under that name may lie there twice.
+//! 1. Each layer is built on top of all code layers below it, including those of withdrawn improvements ([`below`]).
+//! 2. A code layer is never removed from a running machine, because a thread may be executing inside it. Only the door
+//!    is removed.
+//! 3. A machine that has an improvement also has all code layers below it.
+//! 4. An improvement whose pages contain another improvement's door rests on it, and is withdrawn together with it
+//!    ([`rests_on`]).
+//! 5. A door gets a new name each time it opens: `x.door`, `x.door.2`, and so on. Virtax expects a layer name to be
+//!    used once. When no machine has a door, the pool drops that layer. Saving it again under the same name could leave
+//!    two copies in the pool.
 
-/// One improvement: a better version of one function, for every machine that has `parent` under it.
+/// One improvement: a faster version of one function, for every machine that has the layer `parent`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Improvement {
     pub id: String,
-    /// The shared layer it goes above: the highest that holds a page it changes.
+    /// The shared layer this improvement sits on: the highest layer that holds a page it changes.
     pub parent: String,
-    /// The layers to put above the parent, lowest first: the new code, then the door. The last one is the door.
+    /// The layers to insert above the parent, lowest first. The last one is the door.
     pub layers: Vec<String>,
-    /// How many of a hundred machines should have it: 0 withdraws it.
+    /// Percentage of the family's machines that should have it. 0 means it is withdrawn.
     pub share: u8,
-    /// Its place among the improvements of one parent: a later one lies higher. No two have the same.
+    /// Position among the improvements of the same parent. A higher order sits higher in the stack, and no two are
+    /// equal.
     pub order: u64,
-    /// Improvements whose doors are in the pages of this one too.
+    /// Improvements whose doors are in pages that this one also changes.
     pub rests_on: Vec<String>,
 }
 
-/// Whether `machine` is among the first `share` of a hundred. The answer never depends on when it is asked, and a
-/// machine that is in at 5 is still in at 50.
+/// Whether `machine` is in the first `share` percent. The answer depends only on the machine's ID, so a machine that is
+/// included at 5% is still included at 50%.
 pub fn chosen(improvement: &Improvement, machine: &str) -> bool {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64; // FNV-1a
     for byte in improvement.id.bytes().chain([0]).chain(machine.bytes()) {
@@ -35,38 +39,38 @@ pub fn chosen(improvement: &Improvement, machine: &str) -> bool {
     (hash >> 32) % 100 < u64::from(improvement.share)
 }
 
-/// The shared layers `machine` should have, lowest first, given those it has. Asking again about the answer gives the
-/// same answer. A layer that belongs to no improvement is never moved nor dropped, and a code layer that is there
-/// stays: only its door goes.
+/// The shared layers `machine` should have, lowest first, given the layers it has now. The function is idempotent. It
+/// never moves or drops a layer that belongs to no improvement, and it keeps existing code layers: only doors are
+/// removed.
 pub fn wanted(under: &[String], machine: &str, improvements: &[Improvement]) -> Vec<String> {
     lay(under, improvements, |one| chosen(one, machine), |code| under.contains(code))
 }
 
-/// The layers to make a new improvement over, given a family's layers up to and with its parent: every code layer
-/// ever given out, and the door of each improvement that is not withdrawn, but for the one that is replaced.
+/// The layers to build a new improvement on, given a family's layers up to and including its parent. These are all code
+/// layers ever rolled out, plus the doors of all improvements that are not withdrawn, except the one being replaced.
 pub fn below(under: &[String], improvements: &[Improvement], replaces: Option<&str>) -> Vec<String> {
     lay(under, improvements, |one| one.share > 0 && Some(one.id.as_str()) != replaces, |_| true)
 }
 
-/// The improvements whose layers were made over the code of `one`.
+/// Improvements whose layers were built on top of the code of `one`.
 fn needs_code_of<'a>(one: &Improvement, improvements: &'a [Improvement]) -> impl Iterator<Item = &'a str> {
     improvements.iter().filter(|higher| higher.parent == one.parent && higher.order > one.order).map(|higher| higher.id.as_str())
 }
 
-/// Every layer that must be at hand before a machine is given `one`: its own, and the code it was made over.
+/// Every layer that must be available before a machine gets `one`: its own layers, and the code layers it was built on.
 pub fn needs<'a>(one: &'a Improvement, improvements: &'a [Improvement]) -> impl Iterator<Item = &'a String> {
     let lower = improvements.iter().filter(|lower| lower.parent == one.parent && lower.order < one.order);
     lower.flat_map(|lower| lower.layers.split_last().map_or(&[][..], |(_, code)| code)).chain(&one.layers)
 }
 
-/// Whether `layer` is a door of `one`, now or from an earlier time.
+/// Whether `layer` is a current or former door of `one`.
 fn is_door_of(one: &Improvement, layer: &str) -> bool {
     let id = one.layers.last().and_then(|door| door.rsplit_once(".door")).map(|(id, _)| id);
     let rest = id.and_then(|id| layer.strip_prefix(id)).and_then(|rest| rest.strip_prefix(".door"));
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
-/// The next name for a door of an improvement whose door is called `door` now.
+/// The next name for a door that is currently called `door`.
 pub fn next_door(door: &str) -> String {
     let (id, number) = door.rsplit_once(".door").unwrap_or((door, ""));
     let number: u64 = number.trim_start_matches('.').parse().unwrap_or(1);
@@ -94,7 +98,7 @@ fn lay(
         for one in sorted.iter().filter(|one| one.parent == *layer) {
             let Some((door, code)) = one.layers.split_last() else { continue };
             let is_open = open.contains(&one.id.as_str());
-            // A higher one was made over this one's code, and its door may lead over a stepping stone in there.
+            // A higher improvement was built on this code, and its door may jump through a stepping stone in it.
             let needed = is_open || needs_code_of(one, improvements).any(|higher| open.contains(&higher));
             wanted.extend(code.iter().filter(|layer| needed || keeps(layer)).cloned());
             wanted.extend(is_open.then(|| door.clone()));
@@ -103,15 +107,15 @@ fn lay(
     wanted
 }
 
-/// One call of the host module.
+/// One call to the host module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     TakeOut { layer: String },
     Insert { layer: String, above: String },
 }
 
-/// The calls that bring a running machine from `under` to `wanted`. Layers go out highest first and in lowest first:
-/// the door closes before its code goes, and the code is there before the door opens.
+/// The calls that take a running machine from `under` to `wanted`. Layers are removed from the top down and inserted
+/// from the bottom up. So a door closes before its code is removed, and code is in place before its door opens.
 pub fn steps(under: &[String], wanted: &[String]) -> Vec<Step> {
     let mut steps: Vec<Step> = under
         .iter()
@@ -163,7 +167,7 @@ mod tests {
         assert_eq!(wanted(&slept, "m", &[one.clone()]), names(&["base", "kin-a-1.code", "kin-a-1.door.2", "own"]));
         one.share = 0;
         assert_eq!(wanted(&slept, "m", &[one.clone()]), names(&["base", "kin-a-1.code", "own"]));
-        // Another improvement's name may begin the same.
+        // Another improvement's name may start with the same text.
         let other = names(&["base", "kin-a-12.door", "own"]);
         assert_eq!(wanted(&other, "m", &[one]), other);
     }

@@ -1,3 +1,3 @@
-# The image of a coding task that a model is trained on. Runs once in the parent, with network.
+# Prepares the image of a coding task for training a model. Runs once in the parent, with network access.
 set -euo pipefail
 bash /work/agent.sh

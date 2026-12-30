@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""doors.py <elf>...: how many functions start with a 4-byte endbr64 (one instruction) and have, within reach of a 2-byte jump and in
-the same page, 5 unused padding bytes for the long jump. Also prints the free space after the last code byte."""
+"""doors.py <elf>...: counts the functions that can have a door at their entry. They start with a 4-byte endbr64, and
+have 5 unused padding bytes for the long jump in the same page, within reach of a 2-byte jump. Also prints the free
+space after the last code byte."""
 import re, subprocess, sys
 for f in sys.argv[1:]:
     d = open(f, 'rb').read(); s = subprocess.run(['readelf', '-SW', f], capture_output=True, text=True).stdout

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""How much a whole job gains: the same tasks on the same machines, with the family's improvements given and taken by
-turns. Run demo/vm/pin.sh on the computer first.
+"""Measures how much faster whole jobs get. The same machines run the same tasks, with and without the family's
+improvements. Run demo/vm/pin.sh on the host computer first.
 
 Usage:
   measure_work.py OUT agent|data [rounds]    (default: 8 rounds)
   measure_work.py OUT rl [rounds]            (default: 60 rounds)
 
-Each round is with, without, without, with. The two neighbours without say how much two readings of the same differ.
-Processor seconds count, not the wall clock's. For rl a turn is six rollouts, the same six every time, each in a new
-machine. A single one varies by more than the gain, so there are many rounds, and the result is a range.
+Each round has four turns: with, without, without, with. The two turns without improvements show how much two equal
+measurements differ. All results are CPU time, not wall-clock time.
+
+For rl, a turn is the same six rollouts every time, each in a new machine. A single rollout varies by more than the
+gain, so there are many rounds, and the result is a confidence interval.
 """
 
 import concurrent.futures
@@ -22,10 +24,10 @@ import sys
 import time
 
 DEMO = pathlib.Path(__file__).resolve().parent
-# Two whole machines at work are what fits into the lab's server beside the rest. Rollouts are small.
+# The lab server has room for two busy machines at a time. Rollouts are small.
 AT_ONCE = 2
 ROLLOUTS_AT_ONCE = 3
-# The clock of processor time ticks every 0.01 s: a turn has to take some seconds.
+# The CPU time counter has steps of 0.01 s, so each turn must take a few seconds.
 TIMES = {"agent": 3, "data": 20}
 
 
@@ -50,14 +52,14 @@ def keep(out, work, found):
 
 
 def in_range(ratios):
-    """The mean gain in percent, and the range that holds it in 95 of 100 draws of as many rounds."""
+    """The mean gain in percent, with its 95% confidence interval from bootstrapping over the rounds."""
     draw = random.Random(1)
     means = sorted(statistics.fmean(draw.choices(ratios, k=len(ratios))) for _ in range(4000))
     return [round((one - 1) * 100, 2) for one in (statistics.fmean(ratios), means[100], means[-101])]
 
 
 def many_rollouts(give, rounds):
-    """Each round is with, without, without, with, of the same six rollouts."""
+    """Each round runs the same six rollouts four times: with, without, without, with."""
     from rollouts import NoAnswer, these
     turns, left_out = [], 0
     these(range(6), ROLLOUTS_AT_ONCE)
@@ -69,7 +71,7 @@ def many_rollouts(give, rounds):
                     give(share)
                     turn[name] = [(task, processor) for _, task, _, processor in these(range(6), ROLLOUTS_AT_ONCE)]
             except NoAnswer as why:
-                # The whole round goes, whatever its other turns said.
+                # Discard the whole round, even if its other turns succeeded.
                 left_out += 1
                 print(f"a round is left out: {why}", flush=True)
                 if left_out > rounds // 10:
@@ -106,7 +108,7 @@ def main():
             os.environ[name] = value
     family = json.loads((pathlib.Path.home() / f"family-{work}.json").read_text())
     machines = family["forks"][:AT_ONCE]
-    # rl needs one relative awake, for the tool to look at.
+    # For rl, one machine must be awake, because the tool inspects it.
     run("bash", "-c", f'. "{DEMO}/lib.sh"; only {1 if work == "rl" else AT_ONCE}')
 
     known = {one["id"]: one for one in kinship("status")}
@@ -122,7 +124,7 @@ def main():
             vmm = run("pgrep", "-f", held[machine]["socket"]).split()
             for pid in vmm:
                 run("sudo", "taskset", "-apc", str(number), pid)
-            # The task that is running now ends, and says so.
+            # Wait until the current task ends.
             run("vx", "machine", "exec", machine, "--", "sh", "-c",
                 "touch /work/pause; for i in $(seq 60); do [ /progress -nt /work/pause ] && break; sleep 1; done")
 
@@ -138,7 +140,7 @@ def main():
         return
 
     def job():
-        """What every kind of task took on each machine."""
+        """The CPU time of each kind of task on each machine."""
         def one(machine):
             return json.loads(run("vx", "machine", "exec", machine, "--", "python3", f"/work/{work}.py", "same", TIMES[work]))
         with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
@@ -164,7 +166,7 @@ def main():
     found = {"improvements": [{"id": one["id"], "author": one["author"]} for one in ours], "rounds": rounds, "machines": len(machines), "kinds": {}}
     for kind in turns[0]["with"]:
         def pairs(first, second):
-            """How many times as much work `second` does as `first`, for each round and machine."""
+            """How much more work `second` does than `first` in the same time, for each round and machine."""
             both = [(a, b) for turn in turns for a, b in zip(turn[first][kind], turn[second][kind])]
             return [a / b for a, b in both]
         gain = pairs("without", "with") + pairs("without again", "with again")

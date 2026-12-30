@@ -35,7 +35,7 @@ pub struct Call {
 pub struct Version {
     pub name: String,
     pub puts: Vec<Put>,
-    /// How far behind the function's entry it begins: 0, unless its callers are led to it past the entry.
+    /// Offset of the version from the function's entry. It is 0 unless callers jump directly to the new code.
     pub begins: i64,
 }
 
@@ -56,7 +56,7 @@ pub enum Outcome {
     },
 }
 
-/// Why a call cannot be judged when two runs of the original disagree. Core rule 1: one such call spoils a verdict.
+/// Why a call cannot be judged when two runs of the original disagree. One such call makes the whole verdict unusable.
 pub const OLD_DIFFERS: &str = "old against old differs";
 
 fn describe_stop(stop: &Stop) -> String {
@@ -93,7 +93,7 @@ pub fn judge_with_returns(
     judge_on_tape(call, &mut Tape::new(source), old, new, limits, returns)
 }
 
-/// Like [`judge_with_returns`], over a tape the caller keeps: to time the same call, or to save it.
+/// Like [`judge_with_returns`], but with a tape that the caller keeps, so the same call can be timed or saved later.
 pub fn judge_on_tape(
     call: &Call,
     tape: &mut Tape<'_>,

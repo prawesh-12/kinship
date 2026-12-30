@@ -1,4 +1,5 @@
-//! Locate a function's physical entry page, free room page, and shared parent layer.
+//! Finds a function in memory: the page of its entry, the page with free space for new code, and the shared layer to
+//! build on.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,50 +25,52 @@ use crate::vx;
 #[derive(Debug, Clone, Serialize)]
 pub struct Place {
     pub function: RecFunction,
-    /// The family machine that was looked at.
+    /// The family machine that was inspected.
     pub machine: String,
     pub entry_page: u64,
     pub free_page: u64,
-    /// Each page of the code that the function or a door of it is in: which one of the code, and of the memory.
+    /// The pages that contain the function's entry, its call sites, or the free space. Maps the page number within the
+    /// code to the page number in guest memory.
     pub pages: BTreeMap<usize, u64>,
-    /// Where the door goes when it cannot be at the entry: the calls to the function.
+    /// The call sites that get the door when it cannot be at the entry.
     pub calls: Vec<usize>,
-    /// The function's first bytes, as the library has them.
+    /// The first bytes of the function in the library's file.
     pub first_bytes: [u8; 4],
     pub base: String,
     pub parent: String,
-    /// The layers a new improvement is built over.
+    /// The layers that a new improvement is built on.
     pub family: Vec<String>,
     pub size: u64,
-    /// The library's code as those layers have it.
+    /// The library's code as seen through those layers.
     #[serde(skip_serializing)]
     pub code: Vec<u8>,
     pub entry: usize,
-    /// Where the library's code ends, and that of every improvement so far.
+    /// The end of the library's code, including the code of all improvements so far.
     pub end: usize,
     pub family_count: usize,
-    /// The improvement of this function that a new one takes the place of here.
+    /// The earlier improvement of this function that a new one replaces here.
     pub replaces: Option<String>,
-    /// Whether no improvement has changed the entry's page yet.
+    /// True if no improvement has changed the page of the entry yet.
     pub first: bool,
-    /// The entries in that page of all functions with a card: those that may get a door one day.
+    /// The entries of all functions in that page that have a card, and so may get a door later.
     #[serde(skip_serializing)]
     pub doorable: Vec<usize>,
 }
 
 impl Place {
-    /// How far behind the function's entry new code begins, for a twin: 0 when the door at the entry leads there.
+    /// Offset of the new code from the function's entry, for a twin. It is 0 when a door at the entry jumps to the new
+    /// code.
     pub fn begins(&self, new_code: usize) -> i64 {
         if self.calls.is_empty() { 0 } else { new_code as i64 - self.entry as i64 }
     }
 
-    /// Where the page of the free place begins in `code`.
+    /// Start of the page with the free space, as an offset into `code`.
     pub fn free_start(&self) -> usize {
         self.end.saturating_sub(1) / 4096 * 4096
     }
 }
 
-/// The machine wrote to one of the pages itself, so it says nothing about its family.
+/// The machine wrote to one of these pages, so its copy says nothing about the rest of the family.
 #[derive(Debug)]
 struct OwnCopy(String);
 
@@ -79,16 +82,16 @@ impl std::fmt::Display for OwnCopy {
 
 impl std::error::Error for OwnCopy {}
 
-/// The improvement of a function that is given out now over one parent: a new one takes its place, and is built without
-/// its door.
+/// The active improvement of a function on one parent. A new improvement replaces it and is built without its door.
 fn newest_open<'a>(of_parent: &[&'a Record], card: &Card) -> Option<&'a str> {
     let open = of_parent.iter().filter(|one| card.is_about(&one.function) && one.share > 0);
     open.max_by_key(|one| one.order).map(|one| one.id.as_str())
 }
 
-/// Where the function of `card` is in the family's memory, and what a new version of it is built over: everything but
-/// the door of the one it `replaces`, which is the one given out there now when not said. Looks at `machine`, or at the family's machines until one has no copy of its own.
-/// Only reads machines, and makes code layers again that a restart lost.
+/// Finds the function of `card` in the family's memory, and the layers that a new version is built on. These include
+/// everything except the door of the improvement it `replaces`, which defaults to the active one. Inspects `machine`,
+/// or tries the family's machines until it finds one without its own copy of the pages. It only reads machines, and it
+/// rebuilds code layers that were lost in a restart.
 pub async fn find(
     control: &Control,
     card: &Card,
@@ -110,7 +113,7 @@ pub async fn find(
     Err(last.context("the family has no running machine")?)
 }
 
-/// The place of an improvement that is given out, in a machine of its own family.
+/// Finds the place of an active improvement, using a machine of its own family.
 pub async fn of(control: &Control, card: &Card, records: &[Record], record: &Record) -> anyhow::Result<Place> {
     let mut last = None;
     for machine in scout::relatives(&record.parent)? {
@@ -122,8 +125,8 @@ pub async fn of(control: &Control, card: &Card, records: &[Record], record: &Rec
     Err(last.with_context(|| format!("no running machine has {}", record.parent))?)
 }
 
-/// The worker merges a machine's own layers now and then, and its file says so a moment later: by the disk, up to half a
-/// minute. Until then the file names layers that are gone.
+/// The worker sometimes merges a machine's own layers, and updates its state file a moment later. On a slow disk that
+/// can take half a minute. Until then the file lists layers that no longer exist.
 const MERGE_IS_WRITTEN: Duration = Duration::from_secs(60);
 
 async fn find_in(
@@ -210,7 +213,8 @@ async fn look_in(
     let improvements: Vec<plan::Improvement> = of_parent.iter().map(|one| (*one).clone().into()).collect();
     let family = plan::below(&layers[..=at], &improvements, replaces);
 
-    // Where no improvement changed anything, the pages must be the library's, and the machine's own what its family has.
+    // Where no improvement changed anything, the pages must match the library's file, and the machine must see the same
+    // bytes as its family.
     let changed = |page: u64, offset: usize| {
         of_parent.iter().flat_map(|one| one.edits.iter().chain(&one.stones)).any(|edit| {
             let start = edit.offset as usize;
@@ -234,7 +238,7 @@ async fn look_in(
         code[start..start + 4096].copy_from_slice(&seen[..]);
     }
 
-    // Said by the records, not by the bytes: new code may end in constants that are zero.
+    // Taken from the records and not from the bytes, because new code may end in constants that are zero.
     let end = of_parent
         .iter()
         .flat_map(|one| &one.edits)
@@ -271,8 +275,8 @@ async fn look_in(
     })
 }
 
-/// The library file as it was shipped. A machine reads its files out of the memory that improvements change, so what it
-/// gives has their doors in it.
+/// Restores the library's file to its shipped bytes. A machine reads files from the same memory that improvements
+/// change, so the file it returns contains their doors.
 fn as_shipped(mut file: Vec<u8>, card: &Card, lines: &[atlas::Line], records: &[&Record]) -> Vec<u8> {
     let mut newest_first = records.to_vec();
     newest_first.sort_by_key(|one| std::cmp::Reverse(one.order));
@@ -288,11 +292,11 @@ fn as_shipped(mut file: Vec<u8>, card: &Card, lines: &[atlas::Line], records: &[
     file
 }
 
-/// The names of all functions that have a card for the library of `card`, and its own.
+/// The names of all functions that have a card for this library, including the given card's.
 fn cards(card: &Card) -> anyhow::Result<BTreeSet<String>> {
     let mut names = BTreeSet::from([card.name.clone()]);
     for (_, other) in cycle::all_cards()? {
-        // A copy of the file, such as git's second one, has the same functions.
+        // Another copy of the file, such as git's second one, has the same functions.
         if Path::new(&other.file).file_name() == Path::new(&card.file).file_name() {
             names.insert(other.name);
         }
@@ -300,7 +304,7 @@ fn cards(card: &Card) -> anyhow::Result<BTreeSet<String>> {
     Ok(names)
 }
 
-/// The place in `chain` of the highest layer that has one of `pages`.
+/// The position in `chain` of the highest layer that contains one of `pages`.
 fn parent(control: &Control, chain: &[String], pages: &[u64]) -> anyhow::Result<usize> {
     for (at, layer) in chain.iter().enumerate().rev() {
         let runs = control.holds(&layers::layer_name(layer)?)?.with_context(|| format!("layer {layer}"))?;
@@ -350,7 +354,7 @@ mod tests {
             needs: Vec::new(),
             author: String::new(),
         };
-        // The second lies over the first, and one of another library has the same place in its page.
+        // The second edit is on top of the first. An edit of another library has the same offset within its page.
         let first = record(1, vec![edit(70, 5, b"abc", b"ABC"), edit(71, 5, b"---", b"!!!")]);
         let second = record(2, vec![edit(70, 6, b"BC", b"xy")]);
         let mut file = vec![0; 2 * 4096];

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw the pictures of the README, as SVG: from results.json of measure.py, or work.json of measure_work.py.
+"""Draws the README's charts as SVG files, from results.json of measure.py or work.json of measure_work.py.
 
 Usage:
   plot.py results.json|work.json OUT
@@ -20,7 +20,7 @@ def text(x, y, words, size=15, ink=QUIET, anchor="start", weight="400"):
 
 
 def steps(most):
-    """Round values for an axis from 0 to a little over `most`."""
+    """Round axis values from 0 to just above `most`."""
     for step in (n * 10**power for power in range(-2, 7) for n in (1, 2, 5)):
         if most / step <= 5:
             return [step * n for n in range(int(most / step) + 2)]
@@ -28,7 +28,8 @@ def steps(most):
 
 
 def frame(title, under, ticks):
-    """The surface, the title, and a grid with its values. Also gives where a value lies."""
+    """Draws the background, the title, and the grid with its labels. Also returns a function that maps a value to its
+    position."""
     top = ticks[-1]
     digits = 1 if ticks[1] < 1 else 0
 
@@ -101,17 +102,17 @@ def bars(delivery, restart, path):
 
 
 def jobs(results, path):
-    """One line for each kind of work: the middle gain, and from the worst round to the best."""
+    """One row per kind of work: the median gain, and a line from the worst round to the best."""
     names = {"agent": "AI agents", "data": "Data preparation", "rl": "RL rollouts"}
     kinds = {"clone": "git clone, checkout, fsck", "test": "clone and run the tests", "unpack": "unpack archives", "install": "pip install",
              "whole job": "whole job", "one rollout": "one rollout"}
     rows = [(names[work], kinds[kind], found) for work in names if work in results for kind in ("whole job", *kinds)
             if (found := results[work]["kinds"].get(kind))]
     for _, _, found in rows:
-        # RL has many rounds, and a range for the mean in place of the worst and the best round.
+        # RL has many short rounds. It shows a confidence interval for the mean instead of the worst and best rounds.
         found.setdefault("worst_percent", found.get("low_percent"))
         found.setdefault("best_percent", found.get("high_percent"))
-    # The data family has one kind of task, which is its whole job.
+    # The data family has only one kind of task, so that task is the whole job.
     rows = list(dict.fromkeys((work, kind, json.dumps(found)) for work, kind, found in rows))
     rows = [(work, kind, json.loads(found)) for work, kind, found in rows]
     values = [found[key] for _, _, found in rows for key in ("worst_percent", "best_percent")]

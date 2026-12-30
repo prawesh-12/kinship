@@ -226,7 +226,7 @@ fn the_timing_loop_calls_and_finds_what_it_puts_back() {
     assert_eq!(page[..2], [0x48, 0xbf]);
     let first = 13 + 4 + i32::from_le_bytes(page[13..17].try_into().unwrap()) as usize;
     assert_eq!(page[first..], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-    // The last four bytes: read and written without the prefix of 64 bits.
+    // The last four bytes are read and written without the 64-bit prefix.
     assert_eq!(page[24..26], [0x8b, 0x05]);
     assert_eq!(page[30..36], [0x89, 0x87, 8, 0, 0, 0]);
     assert!(assemble(0x1000, 0x5040, &[Kept { address: 0, bytes: vec![0; 3000] }]).is_err());
@@ -247,7 +247,7 @@ fn a_page_only_one_twin_mapped_counts_only_when_it_was_written() {
 
     let mut new_mem = old_mem.clone();
     put_u64(new_mem.get_mut(&4).unwrap(), 16, (10 << 12) | 1);
-    // The new version's own bytes lie in that page: they are no difference either.
+    // The new version's own bytes are in that page. They must not count as a difference.
     let puts = vec![Put { page: 10, offset: 0x100, bytes: vec![1, 2, 3] }];
     code[0x100..0x103].copy_from_slice(&[1, 2, 3]);
     new_mem.insert(10, code.clone());

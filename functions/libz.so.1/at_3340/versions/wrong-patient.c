@@ -1,5 +1,5 @@
-/* From zlib's longest_match, zlib licence, and wrong on purpose: it searches on where the original gives up early. Files
-   get smaller and unpack right, but they are other files. */
+/* Based on zlib's longest_match, zlib licence, and wrong on purpose: it keeps searching where the original gives up
+   early. The files get smaller and decompress correctly, but they differ from the original's files. */
 #include <stdint.h>
 
 typedef struct {

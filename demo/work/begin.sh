@@ -1,4 +1,4 @@
-# The first thing in a parent: waits for its files, makes the machine ready, and begins the work.
+# The first program in a parent: waits for its files, prepares the machine, and starts the work.
 until [ -f /work/begin ]; do sleep 0.2; done
 name="$(cat /work/begin)"
 # Linux must not move pinned pages.

@@ -1,5 +1,5 @@
-//! Single source of truth converting `door::redirect` edits into `PageEdit`s.
-//! Used by `apply`, `judge`, and `watch` so what is judged is exactly what is shipped.
+//! The only place that turns the edits from `door::redirect` into `PageEdit`s. `apply`, `judge`, and `watch` all use
+//! it, so the code that is judged is the code that ships.
 
 use anyhow::{Context, anyhow, ensure};
 use kinship_plan::door;
@@ -13,24 +13,25 @@ pub fn short_id(function: &str, number: u64) -> String {
     format!("{prefix}-{number}")
 }
 
-/// All bytes that a new version changes, by layer.
+/// All bytes that a new version changes, grouped by layer.
 pub struct Edits {
-    /// How far behind the original's entry a twin begins: see [`Place::begins`].
+    /// Offset from the original's entry where a twin starts. See [`Place::begins`].
     pub begins: i64,
     /// The new code, in the layer `kin-<id>.code`.
     pub code: PageEdit,
-    /// The stepping stones, in the same layer: laid with the first improvement of the entry's page.
+    /// The stepping stones, in the same layer. They are added with the first improvement of the page that holds the
+    /// entry.
     pub stones: Vec<PageEdit>,
     /// The door, in the layer `kin-<id>.door`.
     pub doors: Vec<PageEdit>,
 }
 
-/// Whether this very code lies in the library already, from an earlier improvement.
+/// Whether an earlier improvement already put this exact code into the library.
 pub fn lies_there(place: &Place, new_code: &[u8]) -> bool {
     door::lies_at(&place.code, new_code, place.entry, place.calls.is_empty()).is_some()
 }
 
-/// The edits that put `new_code` into use at `place`.
+/// The edits that switch the function at `place` to `new_code`.
 pub fn edits(place: &Place, new_code: &[u8], id: &str) -> anyhow::Result<Edits> {
     let length = new_code.len();
     let at_the_entry = place.calls.is_empty();

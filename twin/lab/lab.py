@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""lab.py <workdir> [calls]: stop a live Linux guest at real calls of pack(), run every candidate in a twin, print the verdicts.
-Runs as an ordinary user. The workdir holds vmlinux and what build.sh made."""
+"""lab.py <workdir> [calls]: stops a live Linux guest at real calls of pack(), runs every candidate in a twin, and
+prints the verdicts. Runs as a normal user. The workdir contains vmlinux and the output of build.sh."""
 import json, os, re, socket, struct, subprocess, sys, time
 W, N, MB = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 60, 128
 os.chdir(W); RAM = 'run/ram'; open(RAM, 'wb').truncate(MB << 20)

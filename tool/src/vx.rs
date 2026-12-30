@@ -45,7 +45,7 @@ pub fn inside(machine: &str, words: &[&str]) -> anyhow::Result<Vec<u8>> {
     bytes(&args)
 }
 
-/// Like [`inside`], for a machine that may not answer: gives up after `seconds`.
+/// Like [`inside`], but gives up after `seconds`, for a machine that may not respond.
 pub fn inside_within(machine: &str, seconds: u32, words: &[&str]) -> anyhow::Result<Vec<u8>> {
     let done = Command::new("timeout")
         .arg(seconds.to_string())
@@ -61,7 +61,7 @@ pub fn inside_within(machine: &str, seconds: u32, words: &[&str]) -> anyhow::Res
     }
 }
 
-/// What `vx <words>` lists: its answer is an object with the list under `key`.
+/// Runs `vx <words>` and returns the list under `key` in its answer.
 pub fn list(words: &[&str], key: &str) -> anyhow::Result<Vec<Value>> {
     match json(words)?.get_mut(key).map(Value::take) {
         Some(Value::Array(found)) => Ok(found),

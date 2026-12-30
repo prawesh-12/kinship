@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""One rollout of a coding task: a repository is cloned, the model's change is put in, the tests judge it. The answer
-is the reward, 1 or 0. Half of the changes are wrong on purpose, and must get 0.
+"""One rollout of a coding task: clone a repository, apply the model's change, and run the tests. The result is the
+reward, 1 or 0. Half of the changes are wrong on purpose and must get 0.
 
-  rl.py                   waits: the machine is only the image that rollouts are made of
-  rl.py rollout NUMBER    one rollout, and its reward
+  rl.py                   waits, because this machine is only the image that rollouts are forked from
+  rl.py rollout NUMBER    runs one rollout and prints its reward
 """
 
 import os

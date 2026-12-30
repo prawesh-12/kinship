@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Answer a kinship propose task from the lab VM using Claude Code.
+"""Answers `kinship propose` tasks from the lab VM with Claude Code.
 
-Listens on 127.0.0.1:8902 only (reachable from the VM as http://10.0.2.2:8902/).
+Listens on 127.0.0.1:8902 only. The VM reaches it as http://10.0.2.2:8902/.
 
 Usage:
   brain.py [model]
@@ -16,7 +16,7 @@ HOST = "127.0.0.1"
 PORT = 8902
 
 
-# A hard function takes a model more than ten minutes.
+# For a hard function, a model can take more than ten minutes.
 PATIENCE = 1500
 
 

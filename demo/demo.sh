@@ -1,14 +1,16 @@
 #!/bin/bash
-# The story in eight parts: machines of coding agents, and the function they all spend the most time in. Needs
-# `family.sh 5 agent`. With `family.sh 3 data` and `family.sh 1 rl`, too, part 6 shows how one version reaches them.
-# Stops for Enter between the parts. The versions are played back from this repository: they were written by Claude, and
-# one is wrong. With --model, a model writes them now, through brain.py.
+# The main demo in eight parts. It shows machines of coding agents, and speeds up the function that they use most. It
+# needs `family.sh 5 agent`. If `family.sh 3 data` and `family.sh 1 rl` exist too, part 6 spreads the improvement to
+# them. The demo waits for Enter between the parts.
+# The versions are recordings from this repository. Claude wrote them, and one is wrong. With --model, a model writes
+# new versions through brain.py.
 #
 # Usage:
-#   demo.sh [--auto] [--model]    (--auto: no stops, and it fails when a part does not show what it should)
+#   demo.sh [--auto] [--model]    (--auto: do not wait, and fail if a part shows a wrong result)
 #
 # Optional env vars:
-#   AWAKE  How many of the agents' machines run (default: 2, all others sleep. 3 fit into 8 GB only while they are new)
+#   AWAKE  Number of agent machines that run (default: 2). The others sleep. Three fit into 8 GB only while they are
+#   new.
 
 set -euo pipefail
 
@@ -65,7 +67,7 @@ others=()
 for name in data rl; do
     if [ -f "$HOME/family-$name.json" ]; then others+=("$name"); fi
 done
-# Every family begins without improvements, and the others sleep until they are needed.
+# Every family starts without improvements. The other families sleep until they are needed.
 for name in agent "${others[@]}"; do
     export KINSHIP_FAMILY=$name
     for id in $("$K" status --json | jq -r '.[] | select(.share > 0) | .id'); do "$K" withdraw "$id" > /dev/null; done
@@ -73,9 +75,9 @@ done
 in_family() { (KINSHIP_FAMILY=$1; . "$DEMO/lib.sh"; shift; "$@"); }
 for name in "${others[@]}"; do in_family "$name" only 0; done
 export KINSHIP_FAMILY=agent
-# After an hour a machine has filled all its memory with files it once read. One that wakes takes only what it touches.
+# After an hour, a machine's memory is full of cached files. A machine that wakes up loads only the pages that it uses.
 only 0
-# virtax hears every ten seconds how much memory a server has.
+# A server reports its free memory to virtax every ten seconds.
 sleep 11
 only "$AWAKE"
 sleep 3

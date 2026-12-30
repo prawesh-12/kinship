@@ -17,7 +17,7 @@ use crate::apply::sha256_hex;
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_ALIGN: u64 = kinship_plan::door::ALIGNED as u64;
-/// The original function, for new code that leaves some calls to it.
+/// The entry point of the original function, for new code that passes some calls to it.
 const OLD: &str = "kinship_old";
 const ALLOWED_HEADERS: &[&str] = &["stdint.h", "stddef.h", "immintrin.h"];
 
@@ -29,12 +29,12 @@ pub struct GateReport {
     pub code_bytes: usize,
     pub needs: Vec<String>,
     pub room: usize,
-    /// Of `new.bin`: what this says is about that code only.
+    /// The SHA-256 of `new.bin`. The report is valid only for that code.
     #[serde(default)]
     pub sha256: String,
 }
 
-/// What the code in `new_bin` needs of a processor, from the gate's report beside it.
+/// The CPU features that the code in `new_bin` needs, from the gate report next to it.
 pub fn needs(new_bin: &Path) -> anyhow::Result<Vec<String>> {
     let file = new_bin.with_file_name("gate.json");
     let raw = fs::read(&file).with_context(|| format!("{}: the gate must have seen the code", file.display()))?;
@@ -58,7 +58,7 @@ fn guest_file(name: &str) -> anyhow::Result<PathBuf> {
     bail!("could not locate {name} (set KINSHIP_HOME)")
 }
 
-/// Runs a compiler tool for at most 20 seconds. Gives whether it was content, and what it said.
+/// Runs a compiler tool for at most 20 seconds. Returns whether it succeeded, and its output.
 fn run(tool: &mut Command) -> anyhow::Result<(bool, String)> {
     run_for(20, tool)
 }
@@ -74,19 +74,20 @@ fn run_for(seconds: u32, tool: &mut Command) -> anyhow::Result<(bool, String)> {
     Ok((done.status.success(), String::from_utf8_lossy(&said).into_owned()))
 }
 
-/// What may be in a line that begins with `#`. Not `embed`, which would read a file of this server into the code.
+/// Preprocessor directives that a version may use. `embed` is not allowed, because it could read a file from this
+/// server into the code.
 const ALLOWED_DIRECTIVES: &[&str] = &[
     "define", "undef", "include", "if", "ifdef", "ifndef", "elif", "elifdef", "elifndef", "else", "endif", "pragma",
     "error", "warning", "line",
 ];
 
-/// Looks at the text before any tool does: a message of the compiler about a file of this server would go into the
-/// next task text.
+/// Checks the source text before the compiler sees it. A compiler message that quotes a file from this server would end
+/// up in the next task text.
 fn check_source(source: &str, reasons: &mut Vec<String>) {
     if source.len() > MAX_SOURCE_BYTES {
         reasons.push(format!("source is {} bytes, maximum is {MAX_SOURCE_BYTES}", source.len()));
     }
-    // A line that ends with a backslash goes on in the next one.
+    // A line that ends with a backslash continues on the next line.
     for line in source.replace("\\\n", "").lines() {
         let line = line.trim_start();
         let Some(directive) = line.strip_prefix('#').or_else(|| line.strip_prefix("%:")).or_else(|| line.strip_prefix("??=")) else {
@@ -115,7 +116,7 @@ fn check_source(source: &str, reasons: &mut Vec<String>) {
     }
 }
 
-/// The names that Linux gives in /proc/cpuinfo to what the gate lets new code use.
+/// Maps the CPU features that the gate allows to their names in /proc/cpuinfo.
 const FEATURES: &[(CpuidFeature, &str)] = &[
     (CpuidFeature::SSE3, "pni"),
     (CpuidFeature::SSSE3, "ssse3"),
@@ -152,7 +153,7 @@ const FEATURES: &[(CpuidFeature, &str)] = &[
     (CpuidFeature::AVX512_BITALG, "avx512_bitalg"),
 ];
 
-/// What every x86-64 processor has.
+/// Features that every x86-64 CPU has.
 const ALWAYS_THERE: &[CpuidFeature] = &[
     CpuidFeature::INTEL8086,
     CpuidFeature::INTEL186,
@@ -171,11 +172,11 @@ const ALWAYS_THERE: &[CpuidFeature] = &[
     CpuidFeature::PAUSE,
     CpuidFeature::SSE,
     CpuidFeature::SSE2,
-    // endbr64: does nothing where it means nothing.
+    // `endbr64` has no effect here, so it needs no feature.
     CpuidFeature::CET_IBT,
 ];
 
-/// Linux's name of each feature new code may use, and gcc's.
+/// Each feature that new code may use, by its Linux name and its GCC name.
 pub fn known_features() -> impl Iterator<Item = (&'static str, String)> {
     FEATURES.iter().map(|(_, flag)| {
         let gcc = match *flag {
@@ -265,7 +266,7 @@ fn check_code_instructions(
             | FlowControl::Call => {
                 let target = instr.near_branch_target();
                 if target == door::ORIGINAL as u64 {
-                    // The four bytes at the end say how far it is.
+                    // The last four bytes of the instruction hold the distance.
                     to_old.insert(instr.next_ip() as usize - 4);
                 } else if target >= code.len() as u64 {
                     reasons.push(format!(
@@ -327,21 +328,23 @@ fn check_code_instructions(
         }
     }
 
-    // What door.rs will aim must be exactly the jumps, and no constant that looks like one.
+    // The jumps that door.rs will redirect must be exactly the real jumps. A constant that looks like one would be
+    // changed by mistake.
     if door::to_original(bin).into_iter().collect::<BTreeSet<_>>() != to_old {
         reasons.push(format!("a constant, or something other than a jump or call, holds the place of {OLD}"));
     }
     needs
 }
 
-/// A function's own `check.c`, beside its card: for what live calls may never show, such as an attack that the function
-/// is there to find.
+/// The path of the function's own `check.c`, next to its card. It covers cases that live calls may never show, such as
+/// an attack that the function is supposed to detect.
 pub fn own_check(card: &Path) -> Option<PathBuf> {
     Some(card.with_file_name("check.c")).filter(|file| file.is_file())
 }
 
-/// Builds the function's own check with the version's object file, and runs it: as nobody, when run by root, since the
-/// code runs outside of a twin here. It cannot ask Linux for anything, or it would not have come this far.
+/// Builds the function's own check together with the version's object file, and runs it. If the caller is root, it runs
+/// as `nobody`, because the code runs outside a twin here. The code cannot make system calls, or the gate would have
+/// refused it earlier.
 fn run_own_check(check: &Path, obj: &Path, reasons: &mut Vec<String>) -> anyhow::Result<()> {
     let dir = Command::new("mktemp").args(["-d", "/tmp/kinship-check.XXXXXX"]).output()?;
     let dir = PathBuf::from(String::from_utf8_lossy(&dir.stdout).trim());
@@ -371,8 +374,8 @@ fn run_own_check(check: &Path, obj: &Path, reasons: &mut Vec<String>) -> anyhow:
     Ok(())
 }
 
-/// Run the full static gate on `new_c`, writing `new.c`, `new.bin`, and `gate.json` into `out_dir`. What passes is also
-/// tried with `own_check`, if the function has one.
+/// Runs the full static gate on `new_c` and writes `new.c`, `new.bin`, and `gate.json` to `out_dir`. A version that
+/// passes is then tested with `own_check`, if the function has one.
 pub fn check(
     new_c: &Path,
     out_dir: &Path,
@@ -400,7 +403,7 @@ pub fn check(
     let elf_path = out_dir.join("new.o.elf");
     let bin_path = out_dir.join("new.bin");
 
-    // The same words as in build-code.sh.
+    // Keep these flags the same as in build-code.sh.
     let (ok, gcc_out) = run(
         Command::new("gcc")
             .args([
@@ -414,7 +417,7 @@ pub fn check(
                 "-fno-plt",
                 "-ffunction-sections",
                 "-mno-red-zone",
-                // Else gcc aligns large tables further than anything asked for.
+                // Without this flag, GCC aligns large tables more strictly than needed.
                 "-malign-data=abi",
                 "-Werror=implicit-function-declaration",
                 "-c",
@@ -435,7 +438,8 @@ pub fn check(
     let obj_bytes = fs::read(&obj_path)?;
     let obj = object::File::parse(obj_bytes.as_slice()).context("parsing new.o")?;
     for section in obj.sections() {
-        // The block is put at a multiple of this. For code more is only a wish for speed, for a constant it is a promise.
+        // The block will be placed at a multiple of this alignment. Stricter alignment of code only affects speed, but
+        // constants depend on it.
         if section.kind() != SectionKind::Text && section.align() > MAX_ALIGN {
             reasons.push(format!(
                 "section {} has alignment {} (max {MAX_ALIGN}): use unaligned loads",
@@ -483,7 +487,7 @@ pub fn check(
             .arg(&elf_path),
     )?;
     if !ok {
-        // What is missing is named already.
+        // The missing symbols were already reported.
         if reasons.is_empty() {
             let preview: String = ld_out.lines().take(20).collect::<Vec<_>>().join("\n");
             reasons.push(format!("link failed (likely mutable static/global data):\n{preview}"));
@@ -497,7 +501,7 @@ pub fn check(
     let mut has_entry_at_zero = false;
     let mut code_end = 0u64;
     for sym in elf.symbols() {
-        // `ld -e` leaves an undefined symbol of that name at 0 when there is no such function.
+        // When there is no such function, `ld -e` creates an undefined symbol with that name at address 0.
         if sym.name() == Ok("kinship_new") && sym.is_definition() && sym.address() == 0 {
             has_entry_at_zero = true;
         }

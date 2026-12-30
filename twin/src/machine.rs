@@ -48,7 +48,7 @@ fn install_kick_handler() {
     }
 }
 
-/// The least that is timed of a loop, far above what entering a twin varies by.
+/// The shortest loop time to measure. It is far longer than the variation in the time it takes to enter a twin.
 const LOOP_TIME: Duration = Duration::from_micros(500);
 
 pub struct Limits {
@@ -223,8 +223,8 @@ fn read_control_words(vcpu: &VcpuFd) -> (u16, u32) {
     (0, 0)
 }
 
-/// `below`: the return address counts only once the stack pointer is above this, so that a call of the function by
-/// itself is not taken for its end.
+/// `below`: the return address counts only while the stack pointer is above this value. Otherwise a recursive call
+/// would look like the end of the call.
 fn run_vcpu_loop(
     vcpu: &mut VcpuFd,
     below: u64,
@@ -441,8 +441,8 @@ pub fn run_on_demand(
     run_on_demand_above(kvm, mem, state, return_address, below, tape, puts, limits)
 }
 
-/// Runs a twin's processor in a thread of its own under `drive`, and gives it each page as it is first used. Also
-/// gives the first page that was not to be had.
+/// Runs the twin's vCPU in its own thread with `drive` and supplies each page when it is first used. Also returns the
+/// first page that was not available.
 #[allow(clippy::too_many_arguments)]
 fn drive_on_demand<T: Send>(
     kvm: &Kvm,
@@ -551,8 +551,8 @@ fn drive_on_demand<T: Send>(
     Ok((result, missing_page, start.elapsed()))
 }
 
-/// Runs `state` in a twin whose memory comes from `tape` when it is first used, until it is at `return_address` with
-/// the stack pointer above `below`.
+/// Runs `state` in a twin until it reaches `return_address` with the stack pointer above `below`. Memory pages come
+/// from `tape` when they are first used.
 #[allow(clippy::too_many_arguments)]
 pub fn run_on_demand_above(
     kvm: &Kvm,
@@ -576,8 +576,8 @@ pub fn run_on_demand_above(
     Ok(Ran { stop, regs, control, elapsed })
 }
 
-/// Times a loop that begins at `state`, counts `rbp` down and ends at `end`, all in one twin: the first run brings in
-/// the memory and is not counted. Gives the nanoseconds of one pass of the loop.
+/// Measures a loop that starts at `state`, counts `rbp` down, and ends at `end`. Everything runs in one twin. The first
+/// run loads the memory and is not counted. Returns nanoseconds per pass.
 pub fn time_loop_on_demand(
     kvm: &Kvm,
     mem: &mut OnDemand,
@@ -601,7 +601,7 @@ pub fn time_loop_on_demand(
         run(1)?;
         let mut one = run(1)?;
         let (mut passes, mut many) = (4, run(4)?);
-        // Entering the twin varies by some microseconds.
+        // The time to enter the twin varies by a few microseconds.
         while many.saturating_sub(one) < LOOP_TIME && passes < 1 << 24 {
             passes *= 4;
             many = run(passes)?;

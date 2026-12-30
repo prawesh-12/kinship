@@ -1,4 +1,4 @@
-/* Deliberately buggy SSSE3 Adler-32: reduces too rarely (overflows on large buffers). */
+/* Wrong on purpose: Adler-32 with SSSE3 that reduces too rarely, so the sums overflow on large buffers. */
 #include <stdint.h>
 #include <immintrin.h>
 

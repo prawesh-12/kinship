@@ -1,4 +1,5 @@
-//! Live status inspection (by reading guest bytes) and `Mend` repair for own copies.
+//! `kinship status`: reads each machine's memory to see which improvements it has, and repairs machines with their own
+//! copy of a page through `Mend`.
 
 use anyhow::Context;
 use kinship_plan::plan;
@@ -43,7 +44,7 @@ pub struct RecordStatus {
     pub watch_calls: u64,
 }
 
-/// Machines that sleep, of every family: what lies under a sleeping one, virtax does not say.
+/// The number of sleeping machines of all families. Virtax does not report which layers a sleeping machine has.
 pub fn count_asleep() -> anyhow::Result<usize> {
     let machines = vx::list(&["machine", "list"], "machines")?;
     Ok(machines.iter().filter(|one| one["phase"] == "hibernated").count())
@@ -62,7 +63,7 @@ fn read_watch_calls(id: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// What the machine reads where `edit` is.
+/// The bytes that the machine sees at `edit`.
 fn now(control: &Control, region: &str, edit: &PageEdit) -> anyhow::Result<Vec<u8>> {
     let page = host::page(control, region, edit.page)?;
     let start = edit.offset as usize;
@@ -78,8 +79,8 @@ fn has_new<'a>(control: &Control, region: &str, edits: impl IntoIterator<Item = 
     Ok(true)
 }
 
-/// What may be where `edit` is without it: what it was made over, and the library's own bytes in a machine that has
-/// not even the stepping stone there.
+/// The bytes that may be at `edit` when it is not active: the bytes it was built on, or the library's own bytes in a
+/// machine that does not even have the stepping stone.
 fn without<'a>(records: &'a [Record], record: &Record, edit: &'a PageEdit) -> impl Iterator<Item = &'a Vec<u8>> {
     let parent = record.parent.clone();
     let stones = records.iter().filter(move |one| one.parent == parent).flat_map(|one| &one.stones);
@@ -91,8 +92,8 @@ fn doors(record: &Record) -> impl Iterator<Item = &PageEdit> {
     record.edits.iter().filter(|edit| is_door(edit))
 }
 
-/// Whether `machine` should have `record`: it is chosen, for all that this one rests on, too, and this server's
-/// processor can run the code.
+/// Whether `machine` should have `record`. It must be selected for this improvement and for everything it rests on, and
+/// this server's CPU must be able to run the code.
 pub fn should_have(records: &[Record], record: &Record, machine: &str) -> bool {
     plan::chosen(&record.clone().into(), machine)
         && record.lacks(record::processor()).is_empty()
@@ -101,7 +102,7 @@ pub fn should_have(records: &[Record], record: &Record, machine: &str) -> bool {
         })
 }
 
-/// What the machine's bytes say of `record`: the keys of [`StatusCounts`].
+/// The state of `record` according to the machine's memory. Returns one of the keys of [`StatusCounts`].
 fn state(
     control: &Control,
     records: &[Record],
@@ -125,7 +126,8 @@ fn state(
             has_earlier = true;
         }
     }
-    // Without this one a machine has the original's door bytes, or those of the version this one replaces.
+    // Without this improvement, a machine has the original bytes at the door, or those of the version that this one
+    // replaced.
     for edit in doors(record).filter(|_| !has_earlier) {
         let there = now(control, &region.name, edit)?;
         if !without(records, record, edit).any(|old| *old == there) {
@@ -139,15 +141,15 @@ fn state(
     })
 }
 
-/// Whether the machine itself has a page of `record`'s door, above the shared layers. Asked of the host module: the
-/// worker's file says a moment later than the memory which layers a machine has, and to write into a machine that only
-/// waits for its layer would hide every later improvement from it.
+/// Whether the machine has its own copy of a page of `record`'s door, above the shared layers. This asks the host
+/// module, because the worker's state file is updated a moment after the memory. Writing into a machine that is only
+/// waiting for its layer would hide every later improvement from it.
 fn hides(control: &Control, record: &Record, region: &host::Region) -> anyhow::Result<bool> {
     let regions = control.regions()?.context("this host module cannot list its regions")?;
     let own = regions.iter().find(|one| one.region.to_string() == region.name).map(|one| one.own.to_string());
     let its_own = region.under.iter().skip_while(|layer| **layer != record.parent).skip(1);
     for layer in its_own.filter(|layer| !layer.starts_with("kin-")).cloned().chain(own) {
-        // Merged or frozen under another name meanwhile: then the next look says it.
+        // The layer was merged or renamed in the meantime. The next look will find it.
         let Ok(runs) = control.holds(&layers::layer_name(&layer)?)? else { continue };
         let has = |page: u64| runs.iter().any(|run| (run.from.0..run.from.0 + run.size.0).contains(&(page * 4096)));
         if doors(record).any(|edit| has(edit.page)) {
@@ -157,8 +159,8 @@ fn hides(control: &Control, record: &Record, region: &host::Region) -> anyhow::R
     Ok(false)
 }
 
-/// Reads from every running relative's memory what it has of each record, or of the one with `only`. `records` must be
-/// all there are.
+/// Reads the memory of every running family machine and reports the state of each record, or only of `only`. `records`
+/// must contain all records.
 pub fn inspect(control: &Control, records: &[Record], only: Option<&str>) -> anyhow::Result<Vec<RecordStatus>> {
     let machines = host::machines()?;
     let mut sorted: Vec<&Record> = records.iter().filter(|one| only.is_none_or(|id| one.id == id)).collect();
@@ -172,9 +174,9 @@ pub fn inspect(control: &Control, records: &[Record], only: Option<&str>) -> any
             if !region.under.contains(&rec.parent) {
                 continue;
             }
-            // A machine that ends while it is looked at has no bytes to read.
+            // A machine that stops during the check has no memory to read.
             let Ok(mut state) = state(control, records, rec, id, region) else { continue };
-            // Its bytes are read one after the other. A door that opens in between is half there.
+            // The bytes are read one after another. If a door opens in between, half of it is missing.
             if state == "not_known" {
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 state = self::state(control, records, rec, id, region).unwrap_or(state);
@@ -259,8 +261,8 @@ pub fn format(entries: &[RecordStatus]) -> String {
     lines.join("\n")
 }
 
-/// Brings running machines whose own copy of a page hides the layers to what the records want, through `Mend` of their
-/// vmm, which checks every old byte first. Gives each machine, and whether it was done.
+/// Repairs running machines whose own copy of a page hides the layers. The `Mend` request of the vmm checks every old
+/// byte before it writes. Returns each machine and whether it was repaired.
 pub async fn fix(control: &Control, records: &[Record], id: &str) -> anyhow::Result<Vec<(String, bool)>> {
     let record = records.iter().find(|one| one.id == id).with_context(|| format!("unknown improvement id: {id}"))?;
     let found = inspect(control, records, Some(id))?;
@@ -270,7 +272,7 @@ pub async fn fix(control: &Control, records: &[Record], id: &str) -> anyhow::Res
 
     for machine in found.iter().flat_map(|one| &one.machines) {
         let (Some(region), Some(socket)) = (machines.get(&machine.id), sockets.get(&machine.id)) else { continue };
-        // A door that is in a shared layer is the worker's to take out.
+        // If the door is in a shared layer, the worker has to remove it.
         let new = match machine.state.as_str() {
             "own_copy" => true,
             "going_out" if hides(control, record, region)? => false,
@@ -280,7 +282,7 @@ pub async fn fix(control: &Control, records: &[Record], id: &str) -> anyhow::Res
         for edit in record.edits.iter().filter(|edit| new || is_door(edit)) {
             let there = now(control, &region.name, edit)?;
             let wanted = if new { &edit.new } else { &edit.old };
-            // The vmm changes only what it finds as said here.
+            // The vmm changes the bytes only if the old ones match.
             let known = if new { without(records, record, edit).find(|old| **old == there) } else { Some(&edit.new) };
             if there != *wanted {
                 changes.push(mend_request::Change {

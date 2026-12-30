@@ -1,5 +1,5 @@
-/* fuzz NEW.c's kinship_new against the libz of this computer: sizes, alignments, and starting values that no live call
-   may have. The buffer lies against a page that cannot be read, at its end or at its beginning.
+/* Fuzzes the kinship_new of NEW.c against the libz of this computer, with sizes, alignments, and start values that live
+   calls may never have. The buffer starts or ends next to a page that cannot be read.
      gcc -O2 -DNAME=crc32_z -o fuzz fuzz.c NEW.c -lz && ./fuzz [seconds] */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -31,7 +31,7 @@ int main(int count, char **word) {
         memcpy(in + i, &bytes, 8);
       }
     }
-    /* Every size up to 600 comes often, and each power of two is as likely as the next. */
+    /* All sizes up to 600 are common, and each power of two is equally likely. */
     size_t len = calls % 2 ? next() % 600 : next() % (1ull << (next() % 21));
     size_t off = next() % 64;
     if (len + off > room) off = room - len;

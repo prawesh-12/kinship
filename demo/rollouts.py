@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Rollouts as RL training makes them: a machine from the point, one task with a checked reward, and the machine is gone.
-Runs in the lab VM, on the family of `family.sh 1 rl`.
+"""Runs rollouts the way RL training does: create a machine from the point, run one task with a checked reward, and
+remove the machine. Runs in the lab VM, on the family of `family.sh 1 rl`.
 
 Usage:
   rollouts.py [seconds] [at once]    (default: 60 seconds, 3 at once)
@@ -24,7 +24,7 @@ for line in subprocess.check_output(["bash", "-c", ". ~/env; env -0"]).split(b"\
 
 
 class NoAnswer(RuntimeError):
-    """virtax did not do what it was asked: this says nothing about the task."""
+    """virtax did not do what it was asked. This says nothing about the task."""
 
 
 def vx(*words, check=True):
@@ -35,8 +35,8 @@ def vx(*words, check=True):
 
 
 def rollout(number):
-    """One rollout. Gives the seconds it took to make the machine, for the task, to remove the machine, and the processor
-    seconds of the task."""
+    """Runs one rollout. Returns the seconds to create the machine, to run the task, and to remove the machine, and the
+    CPU seconds of the task."""
     name = f"rollout-{os.getpid()}-{number}"
     began = time.monotonic()
     disk = json.loads(vx("disk", "copy", FAMILY["frozen"], "--name", name, "--json"))["id"]
@@ -53,19 +53,19 @@ def rollout(number):
         vx("machine", "remove", machine, "--disks", "all", check=False)
     if "right" not in said:
         raise RuntimeError(f"rollout {number}: {said.strip()}")
-    # bash writes 1.:00 for 1.9996 s: it rounds up, and carries nothing over.
+    # bash prints 1.9996 s as 1.:00 because its rounding does not carry over to the seconds.
     processor = sum(float(part.replace(".:00", ".999")) for part in said.split()[-2:])
     return made - began, done - made, time.monotonic() - done, processor
 
 
 def these(numbers, at_once):
-    """These rollouts, and what each took."""
+    """Runs these rollouts and returns the times of each."""
     with concurrent.futures.ThreadPoolExecutor(at_once) as pool:
         return list(pool.map(rollout, numbers))
 
 
 def rollouts(seconds, at_once):
-    """As many as end within `seconds`. A wrong reward ends it all."""
+    """Runs as many rollouts as fit into `seconds`. A wrong reward stops everything."""
     until = time.monotonic() + seconds
     numbers, lock, took = iter(range(10**9)), threading.Lock(), []
 

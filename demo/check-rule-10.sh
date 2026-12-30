@@ -1,6 +1,6 @@
 #!/bin/bash
-# Core rule 10: the tool only reads family machines. It writes files into scouts alone (atlas.rs), and runs programs
-# in a family machine only for the health check, with a time limit (health.rs).
+# Checks a safety rule in the source code: the tool only reads family machines. It writes files only into scouts
+# (atlas.rs). The one program it runs inside a family machine is the health check, which has a time limit (health.rs).
 
 set -euo pipefail
 

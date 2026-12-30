@@ -1,4 +1,4 @@
-//! Whether machines that have an improvement fare worse than those that have not.
+//! Checks whether machines with an improvement are doing worse than machines without it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7,28 +7,29 @@ use virtax_host_module::Control;
 
 use crate::{scout, status, vx};
 
-/// What the family was like before a step, and who has had the improvement since.
+/// The state of the family before a rollout step, and which machines have had the improvement since.
 pub struct Before {
-    /// Each relative that ran, and the id its Linux gave this boot.
+    /// Each running family machine with the boot ID that its Linux reports.
     boots: BTreeMap<String, String>,
     had: BTreeSet<String>,
 }
 
-/// Read only. Answers only while the machine runs programs, and changes when its Linux starts again.
+/// Reads the boot ID. It works only while the machine can run programs, and it changes when the guest restarts.
 fn boot(machine: &str) -> anyhow::Result<String> {
     let answer = vx::inside_within(machine, 10, &["cat", "/proc/sys/kernel/random/boot_id"])?;
     Ok(String::from_utf8_lossy(&answer).trim().to_string())
 }
 
 impl Before {
-    /// A relative that does not answer now is left out: nothing that comes later can be blamed for it.
+    /// Machines that do not respond now are left out, because a later problem with them cannot be blamed on the
+    /// improvement.
     pub fn new(parent: &str) -> anyhow::Result<Self> {
         let boots = scout::relatives(parent)?.into_iter().filter_map(|id| Some((id.clone(), boot(&id).ok()?)));
         Ok(Self { boots: boots.collect(), had: BTreeSet::new() })
     }
 
-    /// What is wrong with a machine that has `id`, or had it since the step began, and with none that never had it.
-    /// `check` is run in each machine that has it, and must end with 0.
+    /// Problems with machines that have `id`, or had it since the step began. A problem that also affects a machine
+    /// without the improvement does not count. `check` runs in each machine that has it and must exit with 0.
     pub fn compare(
         &mut self,
         control: &Control,
@@ -53,7 +54,7 @@ impl Before {
         let mut signs: BTreeMap<&str, (Vec<&str>, bool)> = BTreeMap::new();
         for (machine, before) in &self.boots {
             let sign = match phases.get(machine).map(String::as_str) {
-                // Asleep, moved on, or removed: that was somebody's wish.
+                // Asleep, moved, or removed on purpose.
                 None | Some("hibernated" | "paused") => continue,
                 Some("running") => match boot(machine) {
                     Ok(now) if now == *before => continue,
@@ -77,7 +78,7 @@ impl Before {
         if let Some(check) = check {
             for machine in has {
                 let ask = || vx::inside_within(machine, 10, &["sh", "-c", check]);
-                // A busy computer may answer late once. What is wrong stays wrong.
+                // A busy computer may respond late once. A real problem is still there on the second try.
                 let answer = ask().or_else(|_| {
                     std::thread::sleep(std::time::Duration::from_secs(5));
                     ask()

@@ -1,4 +1,4 @@
-//! File-offset to guest-physical-page mapping using the static `atlas` helper inside scouts.
+//! Maps file offsets to guest-physical pages, using the static `atlas` helper inside a scout.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -49,13 +49,14 @@ fn cache(base: &str, what: &str) -> PathBuf {
     PathBuf::from(ATLAS_CACHE).join(format!("{base}.{what}"))
 }
 
-/// First every code page that a program has touched, then every page of those files that is in memory: a program may
-/// not have touched the end of a library, where there is room for new code.
+/// Lists every code page that a program has used, then every page of those files that is in memory. The second part is
+/// needed because programs may never touch the end of a library, which is where the free space is.
 const EVERY_PAGE: &str = r#"/tmp/kinship-atlas > /tmp/kinship-atlas.txt && cat /tmp/kinship-atlas.txt
 cut -d' ' -f6- /tmp/kinship-atlas.txt | sort -u | while IFS= read -r file; do /tmp/kinship-atlas "$file" 2>/dev/null; done
 rm -f /tmp/kinship-atlas.txt"#;
 
-/// Asks this scout which page holds what of every program's code, and the programs' names, and keeps both answers.
+/// Asks this scout which page holds which part of each program's code, and what the programs are called. Caches both
+/// answers.
 pub fn ask(scout: &Scout, base: &str) -> anyhow::Result<Vec<Line>> {
     vx::put(&scout.machine, ATLAS_BIN, "/tmp/kinship-atlas")?;
     vx::inside(&scout.machine, &["chmod", "+x", "/tmp/kinship-atlas"])?;
@@ -73,8 +74,8 @@ pub fn ask(scout: &Scout, base: &str) -> anyhow::Result<Vec<Line>> {
     Ok(lines)
 }
 
-/// The atlas of the family with the lowest layer `base`, which never changes: asked once, in a scout, never in the
-/// family machine itself.
+/// The atlas of the family whose lowest layer is `base`. That layer never changes, so the atlas is created once, in a
+/// scout and never in a family machine.
 pub async fn of_family(base: &str, machine: &str) -> anyhow::Result<Vec<Line>> {
     let kept = cache(base, "txt");
     if kept.is_file() {
@@ -83,7 +84,7 @@ pub async fn of_family(base: &str, machine: &str) -> anyhow::Result<Vec<Line>> {
     ask(&scout::get(Origin::FamilyOf(machine)).await?, base)
 }
 
-/// The names of the family's programs, by process number.
+/// The names of the family's programs, by process ID.
 pub fn programs(base: &str) -> BTreeMap<u32, String> {
     let raw = fs::read_to_string(cache(base, "comm")).unwrap_or_default();
     raw.lines()

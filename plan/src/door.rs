@@ -1,23 +1,24 @@
-//! Turning "use the new function" into bytes: the new code in free space after the library's code, and a door at the
-//! old function's entry that replaces exactly one instruction.
+//! Computes the bytes that switch a function to its new version. The new code goes into free space after the library's
+//! code. A *door* sends callers there: a jump that replaces exactly one instruction at the old function's entry.
 //!
-//! That instruction has four bytes, too few for a long jump. So a door has two steps: a short jump at the entry to a
-//! place nearby that no program runs, and a long jump there. A thread may stand between the two when the door is
-//! taken out, and must come back to the original function. There are two such places:
-//! 1. The filler right before the function. Without the door it is a no-operation that leads into the function.
-//! 2. A filler before another function, with a *stepping stone* in it: a jump back into the original function's body.
-//!    The door only changes where it leads. It is laid with the first improvement of its page, below every door there,
-//!    and never taken out ([`stones`]).
+//! That instruction has four bytes, which is too short for a long jump. So a door has two steps: a short jump at the
+//! entry to a nearby spot that no program executes, and a long jump at that spot. A thread can be between the two when
+//! the door is removed, and it must then return to the original function. Two kinds of spots allow that:
+//! 1. The padding right before the function. Without the door, it is a no-op that runs into the function.
+//! 2. Padding before another function that holds a *stepping stone*: a permanent jump back into the body of the
+//!    original function. An open door only changes the target of that jump. The stone is added with the first
+//!    improvement of its page, below every door on that page, and is never removed ([`stones`]).
 //!
-//! An internal function begins with real work, which cannot be replaced safely. But those who use it do so by a plain
-//! `call`, one instruction that says where to. There the door is at each of these calls ([`redirect_calls`]). A call
-//! that is not known goes on to the original.
+//! An internal function starts with real work, so its first instruction cannot be replaced safely. Its callers use
+//! plain `call` instructions that contain the target address, so the door goes into each of those calls instead
+//! ([`redirect_calls`]). A call that Kinship does not know about still reaches the original.
 
 const PAGE: usize = 4096;
-/// `endbr64`, which does nothing in a program: every function begins with it that can have a door.
+/// `endbr64` does nothing in a normal program. A function can have a door at its entry only if it starts with this
+/// instruction.
 pub const ENDBR64: [u8; 4] = [0xf3, 0x0f, 0x1e, 0xfa];
 
-/// Bytes to replace, all inside one 4 KB page. `at` counts from the start of the code given.
+/// Bytes to replace, all within one 4 KiB page. `at` is an offset from the start of the given code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
     pub at: usize,
@@ -27,31 +28,32 @@ pub struct Edit {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoDoor {
-    /// The function does not begin with `endbr64`.
+    /// The function does not start with `endbr64`.
     OtherFirstInstruction,
-    /// No five unused bytes lie near enough, in the same page, or the first improvement of this page laid no stepping
-    /// stone for this function.
+    /// There are not five unused bytes close enough in the same page, or the first improvement of this page added no
+    /// stepping stone for this function.
     NoPaddingNearby,
-    /// What should be a call to the function is none, or lies in two pages.
+    /// A given call site is not a call to the function, or it crosses a page boundary.
     OtherCall,
-    /// The new code's place is not empty, or lies in more than one page.
+    /// The space for the new code is not empty, or it crosses a page boundary.
     NoRoom,
 }
 
-/// What new code may ask of its place: gcc aligns the 32-byte constants of AVX2 so.
+/// The strictest alignment that new code may need. GCC aligns the 32-byte constants of AVX2 this way.
 pub const ALIGNED: usize = 32;
 
-/// Where `length` bytes of new code can go: the first multiple of 32 after the library's last code byte at `end` and
-/// after everything put there before, all in one page. `code` is as in [`redirect`], read through every layer that a
-/// new improvement is made over, so that room once given is never given again.
+/// Finds space for `length` bytes of new code: the first multiple of 32 after the library's last code byte at `end` and
+/// after all code added before, within one page. `code` is the same as in [`redirect`]. It must be read through every
+/// layer that the new improvement is built on, so that used space is never handed out twice.
 pub fn room(code: &[u8], end: usize, length: usize) -> Option<usize> {
     let used = code.iter().rposition(|&byte| byte != 0).map_or(0, |last| last + 1);
     let at = used.max(end).next_multiple_of(ALIGNED);
     (length > 0 && at + length <= code.len() && at / PAGE == (at + length - 1) / PAGE).then_some(at)
 }
 
-/// Where this very code lies already, put there by an earlier improvement: giving it again takes no more room. `original`
-/// is where it goes on when it hands a call back: behind the first instruction, or at the `entry` when that has no door.
+/// Finds where an earlier improvement already placed this exact code, so that rolling it out again uses no more space.
+/// `original` is where the code continues when it passes a call to the original: after the first instruction, or at
+/// `entry` if the function has no door there.
 pub fn lies_at(code: &[u8], new: &[u8], entry: usize, at_the_entry: bool) -> Option<usize> {
     let original = if at_the_entry { entry + ENDBR64.len() } else { entry };
     let there = |at: &usize| aimed(new, original, *at).is_some_and(|new| code[*at..].starts_with(&new));
@@ -59,8 +61,8 @@ pub fn lies_at(code: &[u8], new: &[u8], entry: usize, at_the_entry: bool) -> Opt
     (last_page..code.len()).step_by(ALIGNED).find(there).filter(|_| !new.is_empty())
 }
 
-/// The edits for the new code at `free` and the door at `entry`. `code` is the library's code as it is in memory,
-/// starting at a page's start. The `code` edits go into the first layer, the `door` edits into the second.
+/// The edits for the new code at `free` and the door at `entry`. `code` is the library's code as it is in memory, from
+/// the start of a page. The `code` edits go into the first layer and the `door` edits into the second.
 pub fn redirect(code: &[u8], entry: usize, free: usize, new: &[u8]) -> Result<(Edit, Vec<Edit>), NoDoor> {
     if code.get(entry..entry + 4) != Some(&ENDBR64[..]) {
         return Err(NoDoor::OtherFirstInstruction);
@@ -68,15 +70,17 @@ pub fn redirect(code: &[u8], entry: usize, free: usize, new: &[u8]) -> Result<(E
     let placed = placed(code, free, new, entry + 4)?;
     let step = before(code, entry).or_else(|| stone_of(code, entry)).ok_or(NoDoor::NoPaddingNearby)?;
     let short = i8::try_from(step as i64 - (entry as i64 + 2)).map_err(|_| NoDoor::NoPaddingNearby)?;
-    // Two bytes jump, two are never reached: the whole first instruction is replaced, so none is left half.
+    // Two bytes jump, and the other two are never reached. The whole first instruction is replaced, so none of it is
+    // left behind.
     let door = vec![0xeb, short as u8, 0xcc, 0xcc];
     Ok((placed, vec![jump(code, step, free).ok_or(NoDoor::NoRoom)?, edit(code, entry, door)]))
 }
 
-/// Where new code is linked to believe the original is: far from anything of its own. See [`aimed`].
+/// The placeholder address of the original function that new code is linked against. It is far away from the new code
+/// itself. See [`aimed`].
 pub const ORIGINAL: i64 = 0x1000_0000;
 
-/// The places in `new` that lead to the original: jumps and calls to [`ORIGINAL`].
+/// The offsets in `new` of jumps and calls to the original, [`ORIGINAL`].
 pub fn to_original(new: &[u8]) -> Vec<usize> {
     let leads = |at: &usize| {
         let far = new[*at..*at + 4].try_into().map(i32::from_le_bytes).unwrap_or(0);
@@ -85,8 +89,8 @@ pub fn to_original(new: &[u8]) -> Vec<usize> {
     (0..new.len().saturating_sub(3)).filter(leads).collect()
 }
 
-/// `new` as it is to lie at `free`: where it hands a call to the original, it goes on at `original`. That is behind
-/// the first instruction, when the door is in that one's place.
+/// `new` as it must look at `free`: its jumps to the original function now go to `original`. That is the address after
+/// the first instruction if the door replaces that instruction.
 fn aimed(new: &[u8], original: usize, free: usize) -> Option<Vec<u8>> {
     let mut aimed = new.to_vec();
     for at in to_original(new) {
@@ -96,7 +100,8 @@ fn aimed(new: &[u8], original: usize, free: usize) -> Option<Vec<u8>> {
     Some(aimed)
 }
 
-/// The new code at `free`, if there is room or it lies there already, with its ways to the original leading to `original`.
+/// The new code at `free`, with its jumps to the original pointing at `original`. Fails unless the space is empty or
+/// already holds this code.
 fn placed(code: &[u8], free: usize, new: &[u8], original: usize) -> Result<Edit, NoDoor> {
     let place = code.get(free..free + new.len()).ok_or(NoDoor::NoRoom)?;
     let aimed = aimed(new, original, free).ok_or(NoDoor::NoRoom)?;
@@ -107,7 +112,7 @@ fn placed(code: &[u8], free: usize, new: &[u8], original: usize) -> Result<Edit,
     Ok(edit(code, free, aimed))
 }
 
-/// Like [`redirect`], with the door at `calls`: every plain call or jump to the function at `entry`.
+/// Like [`redirect`], but the door is at `calls`: every plain call or jump to the function at `entry`.
 pub fn redirect_calls(
     code: &[u8],
     calls: &[usize],
@@ -131,13 +136,14 @@ pub fn redirect_calls(
     Ok((placed(code, free, new, entry)?, calls.iter().map(door).collect::<Result<_, _>>()?))
 }
 
-/// Whether so many bytes from `at` lie in one page: only then a program sees all of them change at once.
+/// Whether `length` bytes from `at` are within one page. Only then does a program see all of them change at the same
+/// time.
 pub fn fits_a_page(at: usize, length: usize) -> bool {
     at / PAGE == (at + length - 1) / PAGE
 }
 
-/// The stepping stones to lay with the first improvement of a page: one for each of `entries`, all functions there that
-/// may ever get a door, that has no filler of its own. A function for which there is no place gets none.
+/// The stepping stones to add with the first improvement of a page. Each function in `entries` that may get a door
+/// later and has no padding of its own gets one. A function with no usable spot nearby gets none.
 pub fn stones(code: &[u8], entries: &[usize]) -> Vec<Edit> {
     let mut taken: Vec<usize> = entries.iter().filter_map(|entry| before(code, *entry)).collect();
     let mut stones = Vec::new();
@@ -154,7 +160,7 @@ pub fn stones(code: &[u8], entries: &[usize]) -> Vec<Edit> {
     stones
 }
 
-/// `code` with `edits` made.
+/// `code` with `edits` applied.
 pub fn with(code: &[u8], edits: &[Edit]) -> Vec<u8> {
     let mut code = code.to_vec();
     for edit in edits {
@@ -167,34 +173,35 @@ fn edit(code: &[u8], at: usize, new: Vec<u8>) -> Edit {
     Edit { at, old: code[at..at + new.len()].to_vec(), new }
 }
 
-/// A long jump at `at` to `to`.
+/// A long jump from `at` to `to`.
 fn jump(code: &[u8], at: usize, to: usize) -> Option<Edit> {
     let mut new = vec![0xe9];
     new.extend(i32::try_from(to as i64 - (at as i64 + 5)).ok()?.to_le_bytes());
     Some(edit(code, at, new))
 }
 
-/// Where the no-operation of at least five bytes right before `entry` begins, in the same page. The shortest that fits:
-/// a prefix before it may be the end of another function's code, and without it the rest is a no-operation too.
+/// Where the no-op of at least five bytes right before `entry` starts, in the same page. The shortest match is taken,
+/// because a prefix in front of it may belong to the end of another function. Without that prefix, the rest is still a
+/// no-op.
 fn before(code: &[u8], entry: usize) -> Option<usize> {
     let filler = LONG.iter().filter(|filler| code[..entry].ends_with(filler)).min_by_key(|filler| filler.len())?;
     Some(entry - filler.len()).filter(|at| at / PAGE == entry / PAGE)
 }
 
-/// The places within reach of a two-byte jump at `entry`, in its page.
+/// The offsets that a two-byte jump at `entry` can reach within its page.
 fn near(code: &[u8], entry: usize) -> std::ops::Range<usize> {
     let page = entry / PAGE * PAGE;
     let last = (page + PAGE).min(code.len());
     entry.saturating_sub(126).max(page)..(entry + 129).min(last.saturating_sub(4))
 }
 
-/// The stepping stone that leads into the body of the function at `entry`.
+/// The stepping stone that jumps into the body of the function at `entry`.
 fn stone_of(code: &[u8], entry: usize) -> Option<usize> {
     near(code, entry).find(|at| jump(code, *at, entry + 4).is_some_and(|stone| stone.old == stone.new))
 }
 
-/// Five bytes of filler between two functions, near `entry`. Only filler that ends at a 16-byte boundary before an
-/// `endbr64` counts, so that it is never part of a function.
+/// Finds five bytes of padding between two functions near `entry`. Only padding that ends at a 16-byte boundary before
+/// an `endbr64` counts, so it can never be part of a function.
 fn padding(code: &[u8], entry: usize) -> impl Iterator<Item = usize> {
     near(code, entry)
         .filter(move |at| *at >= entry + 4 || at + 5 <= entry)
@@ -202,7 +209,7 @@ fn padding(code: &[u8], entry: usize) -> impl Iterator<Item = usize> {
         .filter(|at| fills(&code[at.saturating_sub(16)..at + 5]))
 }
 
-/// The no-operations of at least five bytes that compilers fill with.
+/// The no-ops of at least five bytes that compilers use as padding.
 const LONG: [&[u8]; 6] = [
     &[0x0f, 0x1f, 0x44, 0x00, 0x00],
     &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
@@ -212,7 +219,7 @@ const LONG: [&[u8]; 6] = [
     &[0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
 ];
 
-/// Whether the last bytes given are one filler: a run of int3, or one long no-operation.
+/// Whether the given bytes end in one piece of padding: a run of `int3`, or one long no-op.
 fn fills(bytes: &[u8]) -> bool {
     bytes.ends_with(&[0xcc; 5]) || LONG.iter().any(|filler| bytes.ends_with(filler))
 }
@@ -232,7 +239,7 @@ mod tests {
         code
     }
 
-    /// Where a thread that stands at `at` comes to, over no-operations and jumps alone.
+    /// Where a thread at `at` ends up if it only passes no-ops and jumps.
     fn runs_on(code: &[u8], mut at: usize) -> usize {
         loop {
             at = match code[at] {
@@ -258,12 +265,13 @@ mod tests {
         }
     }
 
-    /// Wherever a thread stands in a door, it comes back to the original function when the door is taken out, and not
-    /// into another one.
+    /// Wherever a thread is inside a door when the door is removed, it returns to the original function and not into a
+    /// different one.
     #[test]
     fn a_thread_in_a_door_that_is_taken_out_goes_on_in_the_original() {
         let mut both = library();
-        // Before the first function there are too few bytes: it needs a stone. The second has its own filler.
+        // There are too few bytes before the first function, so it needs a stepping stone. The second has its own
+        // padding.
         both[0x90..0xa0].copy_from_slice(&[0x90, 0xc3, 0x0f, 0x1f, 0x40, 0, 0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0, 0][..16]);
         both[0x90..0x97].fill(0x90);
         both[0x97..0xa0].copy_from_slice(LONG[4]);
@@ -289,7 +297,7 @@ mod tests {
 
     #[test]
     fn new_code_can_hand_a_call_to_the_original() {
-        // ret; jmp original; and a constant that only looks a little like it.
+        // `ret`, then `jmp original`, then a constant that only resembles that jump.
         let mut new = vec![0xc3, 0xe9, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0x0f];
         new[2..6].copy_from_slice(&((ORIGINAL - 6) as i32).to_le_bytes());
         assert_eq!(to_original(&new), vec![2]);
@@ -335,7 +343,7 @@ mod tests {
     #[test]
     fn code_that_lies_there_already_takes_no_more_room() {
         let library = library();
-        // A jump to the original, so that the code is another one at every place.
+        // Contains a jump to the original, so the bytes differ at every location.
         let mut new = vec![0xe9];
         new.extend((ORIGINAL as i32 - 5).to_le_bytes());
         let (code, _) = redirect(&library, 0x60, 0x1240, &new).unwrap();

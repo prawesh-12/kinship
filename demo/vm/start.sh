@@ -1,14 +1,14 @@
 #!/bin/bash
-# Start the lab VM in the background.
-# On the first run, downloads the Ubuntu 26.04 cloud image and creates the disk.
+# Starts the lab VM in the background.
+# The first run downloads the Ubuntu 26.04 cloud image and creates the disk.
 #
 # Optional env vars:
-#   LAB     Directory for VM files (default: ~/kinship/vm)
+#   LAB     Folder for the VM's files (default: ~/kinship/vm)
 #   CPUS    Number of vCPUs (default: 6)
 #   MEMORY  RAM size (default: 8G)
-#   DISK    Disk size on the first run (default: 80G; the file grows only as it is used)
-#   PORT    Port on this computer that leads to the VM's SSH (default: 2222)
-#   LAN     listen or connect: a second network card, on a cable to the VM with the other word (default: none)
+#   DISK    Disk size, used on the first run (default: 80G). The file grows only as needed.
+#   PORT    Port on this computer that forwards to the VM's SSH (default: 2222)
+#   LAN     listen or connect: adds a second network card, linked to a VM that uses the other value (default: none)
 
 set -euo pipefail
 
@@ -104,8 +104,9 @@ until_it_answers() {
 until_it_answers
 if [ ${#seed_args[@]} -gt 0 ]; then
     echo "It is new: its Linux is brought up to date and started again, about 2 minutes."
-    # The host module is for one Linux. So the newest comes first, and none after it.
-    # cloud-init has done its work: at a restart it would find nobody who tells it who the VM is, and give it new keys.
+    # The host module fits only one kernel version. So install the newest kernel now and prevent later updates.
+    # cloud-init has finished its work. Disable it, because on the next start it would find no configuration and give
+    # the VM a new identity and new SSH keys.
     ssh -F ssh_config kin 'set -e
         sudo systemctl disable --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer 2> /dev/null
         export DEBIAN_FRONTEND=noninteractive

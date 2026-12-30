@@ -1,4 +1,4 @@
-/* Deliberately buggy CRC-32: handles 16-byte chunks, drops remaining tail bytes. */
+/* Wrong on purpose: CRC-32 that processes 16-byte blocks and ignores the bytes after the last block. */
 #include <stddef.h>
 #include <stdint.h>
 

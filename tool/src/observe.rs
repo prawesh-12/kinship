@@ -1,4 +1,4 @@
-//! Family-wide profiler (`kinship top`) via periodic VMM `Sample` RPCs.
+//! `kinship top`: a profiler for a whole family, based on regular `Sample` requests to each machine's vmm.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -18,7 +18,7 @@ use crate::library::{Function, Library, is_library, UNNAMED};
 use crate::scout::{self, Origin, Scout};
 use crate::{apply, atlas, cycle, status, vx};
 
-/// What can be done about a line of the table.
+/// Whether the function on a line of the table can be improved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Improve {
     CanHaveADoor,
@@ -49,16 +49,16 @@ pub struct TopLine {
     pub build_id: String,
     pub function: Option<String>,
     pub offset: u64,
-    /// How long the function is now.
+    /// The current size of the function in bytes.
     pub size: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
     pub improve: Improve,
     pub improved_by: Option<String>,
-    /// How many running relatives have the improvement, of how many.
+    /// How many of the running family machines have the improvement.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub improved_in: Option<(usize, usize)>,
-    /// The page differs between relatives, and not by an improvement: the name may be wrong.
+    /// The page differs between family machines, but not because of an improvement. The function name may be wrong.
     pub suspect: bool,
 }
 
@@ -75,17 +75,17 @@ pub struct TopReport {
 
 pub struct Asked<'a> {
     pub seconds: u64,
-    /// How often each processor is asked in a second.
+    /// Samples per second for each processor.
     pub rate: u64,
-    /// A layer of the family; the family that is worked on when not said.
+    /// A layer of the family to profile. Defaults to the current family.
     pub family: Option<&'a str>,
     pub by_program: bool,
 }
 
-/// Where processors were met: page, and the address in the program.
+/// Where processors were found: the memory page, and the address in the program.
 type Counts = BTreeMap<(u64, u64), usize>;
 
-/// Asks one machine for `seconds`. Also gives how many answers there were, and how many not from a program.
+/// Samples one machine for `seconds`. Also returns the number of answers, and how many were not from a program.
 async fn sample(socket: PathBuf, seconds: u64, rate: u64) -> (Counts, usize, usize) {
     let mut orders = host::orders(&socket);
     let mut tick = tokio::time::interval(Duration::from_micros(1_000_000 / rate.clamp(1, 1000)));
@@ -106,11 +106,11 @@ async fn sample(socket: PathBuf, seconds: u64, rate: u64) -> (Counts, usize, usi
     (counts, answers, kernel)
 }
 
-/// The family's library files, each fetched once out of a scout.
+/// The family's library files. Each is read once, from a scout.
 struct Files {
     base: String,
     machine: String,
-    /// Path to build id, as kept beside the atlas.
+    /// Build ID by file path, cached next to the atlas.
     known: BTreeMap<String, String>,
     scout: Option<Scout>,
     open: BTreeMap<String, Option<Library>>,
@@ -152,7 +152,7 @@ impl Files {
             self.scout = Some(scout::get(Origin::FamilyOf(&self.machine)).await?);
         }
         let Some(scout) = &self.scout else { return Ok(None) };
-        // A file may be gone, or not be a library: then its functions have no names.
+        // The file may be gone, or not be a library. Then its functions have no names.
         let Ok(library) = vx::file(&scout.machine, path).and_then(Library::parse) else { return Ok(None) };
         if !library.build_id.is_empty() {
             fs::create_dir_all(FILES_CACHE)?;
@@ -179,7 +179,7 @@ fn door_for(library: &Library, function: &Function) -> Improve {
     }
 }
 
-/// The record whose new code is at this place: time spent there is the improved function's.
+/// The record whose new code is at this address. Time spent there belongs to the improved function.
 fn new_code_at(records: &[Record], page: u64, offset: u64) -> Option<&Record> {
     records.iter().find(|one| {
         one.edits.iter().filter(|edit| !is_door(edit)).any(|edit| {
@@ -189,7 +189,7 @@ fn new_code_at(records: &[Record], page: u64, offset: u64) -> Option<&Record> {
     })
 }
 
-/// Of the ten hottest pages, those that three relatives do not have alike, though no improvement changed them.
+/// Of the ten hottest pages, the ones that differ between three family machines although no improvement changed them.
 fn suspects(control: &Control, regions: &[String], records: &[Record], hits: &BTreeMap<u64, usize>) -> BTreeSet<u64> {
     let mut hottest: Vec<_> = hits.iter().map(|(page, count)| (*count, *page)).collect();
     hottest.sort_unstable_by(|a, b| b.cmp(a));
@@ -201,7 +201,7 @@ fn suspects(control: &Control, regions: &[String], records: &[Record], hits: &BT
     hottest.into_iter().take(10).map(|(_, page)| page).filter(|page| !changed(*page) && differs(*page)).collect()
 }
 
-/// Sample all running relatives in a family and attribute time to library functions.
+/// Samples all running machines of a family and assigns the time to library functions.
 pub async fn top(control: &Control, asked: &Asked<'_>) -> anyhow::Result<TopReport> {
     let ids = match asked.family {
         Some(layer) => scout::relatives(layer)?,
@@ -210,7 +210,7 @@ pub async fn top(control: &Control, asked: &Asked<'_>) -> anyhow::Result<TopRepo
     let machine = ids.first().context("no machine of this family runs here")?.clone();
     let regions = host::machines()?;
     let base = regions.get(&machine).and_then(host::base_layer).context("the machine is no fork")?.to_string();
-    // Before the sampling: making a scout would show in the samples.
+    // Do this before sampling. Otherwise the work of creating a scout would show up in the samples.
     let lines = atlas::of_family(&base, &machine).await?;
 
     let sockets = host::sockets().await?;
@@ -241,7 +241,7 @@ pub async fn top(control: &Control, asked: &Asked<'_>) -> anyhow::Result<TopRepo
         }
     }
     let programs = atlas::programs(&base);
-    // Page numbers mean something in one family only.
+    // Page numbers are only comparable within one family.
     let under = &regions.get(&machine).context("the machine is gone")?.under;
     let records: Vec<_> = apply::load_all_records()?.into_iter().filter(|one| under.contains(&one.parent)).collect();
     let mut hits: BTreeMap<u64, usize> = BTreeMap::new();
@@ -305,7 +305,7 @@ pub async fn top(control: &Control, asked: &Asked<'_>) -> anyhow::Result<TopRepo
     let share = |count: usize| count as f64 / answers as f64;
     let mut lines: Vec<TopLine> = found.into_values().map(|(count, line)| TopLine { share: share(count), ..line }).collect();
     lines.sort_by(|a, b| b.share.total_cmp(&a.share));
-    // Its scout must not be counted as one of the family.
+    // Its scout must not count as a family machine.
     drop(files);
     for line in &mut lines {
         if let Some(id) = &line.improved_by {
@@ -324,7 +324,7 @@ pub async fn top(control: &Control, asked: &Asked<'_>) -> anyhow::Result<TopRepo
     })
 }
 
-/// Lines that the table shows.
+/// Number of lines that the table shows.
 const SHOWN: usize = 15;
 
 pub fn format(report: &TopReport, what_if: Option<f64>) -> String {
@@ -334,7 +334,7 @@ pub fn format(report: &TopReport, what_if: Option<f64>) -> String {
     ];
     for (number, line) in report.lines.iter().take(SHOWN).enumerate() {
         let name = |file: &str| Path::new(file).file_name().map_or_else(|| file.to_string(), |name| name.to_string_lossy().into_owned());
-        // A program may lie on the disk twice, as git does.
+        // A machine can have the same program at two paths, as with git.
         let is_twice = report.lines.iter().any(|other| other.file != line.file && name(&other.file) == name(&line.file));
         let library = if is_twice { line.file.clone() } else { name(&line.file) };
         let mut name = line.function.clone().unwrap_or_else(|| format!("+{:#x}", line.offset));
@@ -366,11 +366,11 @@ pub fn format(report: &TopReport, what_if: Option<f64>) -> String {
     out.join("\n")
 }
 
-/// Writes the beginning of a card for a line of the table. A compiled library does not say what types a function
-/// takes, so a person fills in the rest.
+/// Writes a draft card for a line of the table. A compiled library does not contain argument types, so a person fills
+/// in the rest.
 pub fn begin_card(line: &TopLine) -> anyhow::Result<PathBuf> {
     let name = line.function.as_deref().context("this line has no function name: it cannot have a card")?;
-    // libz.so.1.3.1 is libz.so.1 to those that link to it: the first number is the interface's.
+    // Programs link to libz.so.1.3.1 as libz.so.1. The first number is the version of the interface.
     let file = match line.file.split_once(".so.") {
         Some((stem, version)) => format!("{stem}.so.{}", version.split('.').next().unwrap_or(version)),
         None => line.file.clone(),
@@ -383,7 +383,7 @@ pub fn begin_card(line: &TopLine) -> anyhow::Result<PathBuf> {
     let card = serde_json::json!({
         "file": file, "name": name, "signature": "?", "arguments": "?", "size_argument": "?", "returns": "?",
         "repeatable": "?", "about": "?",
-        // One without a name is known by its place, in this build alone.
+        // A function without a name is identified by its offset, which is valid for this build only.
         "build_id": name.starts_with(UNNAMED).then_some(&line.build_id),
     });
     fs::write(&path, serde_json::to_vec_pretty(&card)?)?;

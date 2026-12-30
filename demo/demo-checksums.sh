@@ -1,13 +1,13 @@
 #!/bin/bash
-# The first demo: a family that only packs, unpacks and checks data. demo.sh is the one to begin with.
-# Seven parts, on the family of `family.sh 10`. Stops for Enter between the parts.
-# The versions it proposes are played back from this repository. With --model, a model writes them, through brain.py.
+# The first demo, with a family that only compresses, decompresses, and checks data. Start with demo.sh instead.
+# It has seven parts, needs the family of `family.sh 10`, and waits for Enter between the parts.
+# The versions are recordings from this repository. With --model, a model writes new ones through brain.py.
 #
 # Usage:
-#   demo-checksums.sh [--auto] [--model]    (--auto: no stops, and it fails when a part does not show what it should)
+#   demo-checksums.sh [--auto] [--model]    (--auto: do not wait, and fail if a part shows a wrong result)
 #
 # Optional env vars:
-#   AWAKE  How many forks run (default: 5, all others sleep)
+#   AWAKE  Number of forks that run (default: 5). The others sleep.
 
 set -euo pipefail
 
@@ -48,7 +48,7 @@ show() {
 running=("${forks[@]:0:$AWAKE}")
 sleeper="${forks[$AWAKE]:-}"
 
-# One line for each running fork, and what the family unzips in all. Sets `family`.
+# Prints one line per running fork and the decompression speed of the whole family. Sets `family`.
 table() {
     local id line
     family=0

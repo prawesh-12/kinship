@@ -1,4 +1,5 @@
-//! Stopping a scout at real calls (`Catch`, `Caught`, `LetOn` of its vmm) and judging new code on each of them.
+//! Stops a scout at real calls through the `Catch`, `Caught`, and `LetOn` requests of its vmm, and judges new code on
+//! each call.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -24,31 +25,32 @@ use crate::output;
 use crate::scout::Scout;
 use crate::whereis::Place;
 
-/// Fewer judged calls than this never make a verdict.
+/// A verdict needs at least this many judged calls.
 pub const LEAST_CALLS: usize = 100;
-/// How many times more stops than judged calls are made, to meet the rare sizes too.
+/// How many stops to make per judged call, so that rare sizes are included too.
 const MOST_STOPS_FOR_A_CALL: usize = 50;
-/// Of the calls of a function without a size one in so many is judged, by chance: a row of calls is all of one kind, such
-/// as the beginning of one file.
+/// For a function without a size argument, one in this many calls is judged, chosen at random. Consecutive calls are
+/// too similar, for example when they all come from the start of one file.
 const ONE_IN: usize = 20;
-/// How long the function may not be called: an agent works on something else at times.
+/// How long to wait for a call. An agent may be busy with other work for a while.
 const NEXT_CALL: Duration = Duration::from_secs(60);
 const LONGEST: Duration = Duration::from_secs(600);
-/// Calls of each kind that are timed.
+/// Number of calls of each kind to time.
 const TIMED: usize = 3;
-/// The same for a function without a size, whose calls may take ten times as long as others.
+/// The same for functions without a size argument, where one call can take ten times as long as another.
 const TIMED_WITHOUT_SIZE: usize = 30;
-/// Nanoseconds that a call may lose: the jump through the door costs about one, whatever the new code does.
+/// Allowed slowdown per call in nanoseconds. The jump through the door costs about one, whatever the new code does.
 const DOOR_COST: f64 = 2.0;
 
-/// Where the calls of a function arrive in one scout.
+/// Where the calls to a function arrive in one scout.
 #[derive(Debug, Clone, Copy)]
 struct Arrival {
     page: u64,
     offset: usize,
-    /// What is there, but for the breakpoint that the vmm puts in its place.
+    /// The original bytes at that address, which the vmm's breakpoint replaces.
     first_bytes: [u8; 4],
-    /// How far behind the original's entry that is: a scout made of an improved machine calls the new code.
+    /// Offset of that address from the original's entry. In a scout forked from an improved machine, calls go to the
+    /// new code.
     behind: i64,
 }
 
@@ -78,7 +80,7 @@ impl Arrival {
     }
 }
 
-/// A held scout's memory, straight through its layers.
+/// Reads the memory of a stopped scout directly through its layers.
 struct ScoutSource<'a> {
     control: &'a Control,
     region: &'a str,
@@ -111,10 +113,10 @@ fn state_of(processor: &virtax_vmm::proto::saved::Processor) -> State {
     }
 }
 
-/// The kind of every call of a function without a size.
+/// The one kind that all calls of a function without a size argument have.
 const ANY: &str = "any";
 
-/// The kind a call is of, by its size: verdicts must rest on small and large calls alike.
+/// The kind of a call, based on its size. A verdict must cover small and large calls alike.
 pub fn kind(size: Option<u64>) -> &'static str {
     match size {
         None => ANY,
@@ -155,8 +157,8 @@ async fn next_stop(orders: &mut host::Orders) -> anyhow::Result<Option<caught_an
     Ok(None)
 }
 
-/// Stops the scout at each call of the function and shows `each` its state, until that says it has enough. The scout
-/// runs freely again afterwards, also after an error.
+/// Stops the scout at each call to the function and passes the state to `each`, until `each` has enough. Afterwards the
+/// scout runs freely again, even after an error.
 async fn each_stop(
     scout: &Scout,
     place: &Place,
@@ -180,10 +182,10 @@ async fn each_stop(
                 let mut regs = state.regs()?;
                 let rip = regs.rip;
                 ensure!(rip % 4096 == arrival.offset as u64, "the scout stands at {rip:#x}, not at the function");
-                // From here on it is a call of the original, wherever this scout's calls lead.
+                // From here on, treat it as a call to the original, wherever this scout's calls actually go.
                 regs.rip = rip.wrapping_add_signed(-arrival.behind);
                 let state = state.with_regs(&regs);
-                // Judging blocks, and what the scout is asked runs beside it.
+                // Judging blocks this thread. Requests about the scout run at the same time.
                 enough |= tokio::task::block_in_place(|| each(state))?;
             }
             if enough {
@@ -200,13 +202,13 @@ async fn each_stop(
     Ok(())
 }
 
-/// One version to judge: the bytes it changes, over the original.
+/// One version to judge, given as the bytes it changes in the original.
 #[derive(Debug, Clone)]
 pub struct Candidate {
     name: String,
     sha256: String,
     puts: Vec<Put>,
-    /// How far behind the original's entry it begins.
+    /// Offset from the original's entry where the version starts.
     begins: i64,
 }
 
@@ -218,12 +220,12 @@ fn puts<'a>(edits: impl IntoIterator<Item = &'a PageEdit>) -> Vec<Put> {
 }
 
 impl Candidate {
-    /// New code from a file, put where `apply` would put it.
+    /// New code from a file, placed where `apply` would put it.
     pub fn new(place: &Place, file: &Path) -> anyhow::Result<Self> {
         let code = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
         let all = edits::edits(place, &code, "judged")?;
         Ok(Self {
-            // The gate names every version new.bin: its folder tells them apart.
+            // The gate calls every version new.bin, so the folder's name identifies it.
             name: file
                 .parent()
                 .filter(|_| file.ends_with("new.bin"))
@@ -236,7 +238,7 @@ impl Candidate {
         })
     }
 
-    /// What was given out, byte for byte.
+    /// Exactly the bytes that were rolled out.
     pub fn shipped(record: &Record, place: &Place) -> Self {
         let code = record.edits.iter().find(|edit| !is_door(edit));
         Self {
@@ -252,11 +254,11 @@ pub fn is_door(edit: &PageEdit) -> bool {
     edit.layer.contains(".door")
 }
 
-/// Puts the original's bytes back wherever a door of the function at `place` is open: the old twin always runs the
+/// Restores the original bytes wherever a door of the function at `place` is open, so that the old twin always runs the
 /// original.
 fn undo(records: &[Record], place: &Place, tape: &mut Tape<'_>) -> anyhow::Result<Vec<Put>> {
     let mut puts = Vec::new();
-    // The same page is another one in another family.
+    // The same page number means a different page in another family.
     let of_it = records.iter().filter(|one| one.function == place.function && one.parent == place.parent);
     let doors = of_it.flat_map(|one| &one.edits);
     for edit in doors.filter(|edit| is_door(edit)) {
@@ -274,9 +276,9 @@ fn undo(records: &[Record], place: &Place, tape: &mut Tape<'_>) -> anyhow::Resul
 pub struct CallIssue {
     pub call: usize,
     pub size: Option<u64>,
-    /// What differed, in words that say nothing about the machine's memory.
+    /// What differed, in words that reveal nothing about the machine's memory.
     pub what: String,
-    /// All of it. Stays on this server.
+    /// The full details. They never leave this server.
     pub why: String,
 }
 
@@ -295,7 +297,7 @@ pub struct Nanoseconds {
     pub new: Vec<(u64, f64)>,
 }
 
-/// The old time divided by the new one.
+/// Old time divided by new time.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Faster {
     pub best: f64,
@@ -314,11 +316,11 @@ pub struct Verdict {
     pub not_finished: Vec<CallIssue>,
     pub cannot_be_judged: Vec<CallIssue>,
     pub old_against_old_different: usize,
-    /// How many calls of each kind the scout made, judged or not: how the program really calls the function.
+    /// How many calls of each kind the scout made, judged or not. This shows how the program really uses the function.
     pub sizes: BTreeMap<String, usize>,
-    /// Kinds that occur, but of which only few calls were judged.
+    /// Kinds of calls that occur but were rarely judged.
     pub thin: Vec<String>,
-    /// The largest size that gave the same, below the smallest that did not.
+    /// The largest size that still behaved the same, below the smallest size that did not.
     pub same_up_to: Option<u64>,
     pub nanoseconds: Nanoseconds,
     pub faster: Option<Faster>,
@@ -331,7 +333,7 @@ pub struct Verdict {
 }
 
 impl Verdict {
-    /// The call that shows best what is wrong: the smallest.
+    /// The smallest failing call, which shows the problem best.
     pub fn smallest_issue(&self) -> Option<&CallIssue> {
         self.different.iter().chain(&self.not_finished).min_by_key(|issue| issue.size)
     }
@@ -340,14 +342,15 @@ impl Verdict {
         !self.different.is_empty() || !self.not_finished.is_empty()
     }
 
-    /// Nanoseconds of the original and of this version, for whoever writes the next one.
+    /// Nanoseconds of the original and of this version, for whoever writes the next version.
     fn took(&self) -> String {
         let pairs = self.nanoseconds.old.iter().zip(&self.nanoseconds.new);
         let line = |((size, old), (_, new)): (&(u64, f64), &(u64, f64))| format!("size {size}: {old:.0} ns before, {new:.0} now");
         format!("One call takes, at {}", pairs.map(line).collect::<Vec<_>>().join(", at "))
     }
 
-    /// Whether it is worth giving out: faster at one size, and slower at none that matters.
+    /// Whether the version is worth rolling out: at least 1.1 times as fast at one size, and not slower at any common
+    /// size.
     pub fn gain(&self) -> Result<(), String> {
         let Some(faster) = &self.faster else {
             return Err("its speed could not be measured".into());
@@ -374,7 +377,7 @@ impl Verdict {
         }
     }
 
-    /// One line for people.
+    /// A one-line summary for people.
     pub fn text(&self) -> String {
         let end = if let Some(issue) = self.smallest_issue() {
             let count = self.different.len() + self.not_finished.len();
@@ -407,11 +410,11 @@ struct Found {
     different: Vec<CallIssue>,
     not_finished: Vec<CallIssue>,
     cannot: Vec<CallIssue>,
-    /// Size, old and new nanoseconds of the calls that were timed, by kind.
+    /// Size, old time, and new time in nanoseconds of the timed calls, by kind.
     times: BTreeMap<&'static str, Vec<(u64, f64, f64)>>,
 }
 
-/// Judges call after call, and adds up. With no candidate: old against old.
+/// Judges calls one by one and adds up the results. Without a candidate, it compares the original with itself.
 struct Judging<'a> {
     card: &'a Card,
     place: &'a Place,
@@ -422,7 +425,7 @@ struct Judging<'a> {
     seen: BTreeMap<&'static str, usize>,
     taken: BTreeMap<&'static str, usize>,
     old_differ: usize,
-    /// Why the last call that was not timed was not: told when it changes.
+    /// Why the last call could not be timed. Reported only when the reason changes.
     untimed: Option<String>,
     found: Vec<Found>,
     stop_ms: Vec<f64>,
@@ -464,7 +467,7 @@ impl<'a> Judging<'a> {
         self.calls() >= self.wanted || self.seen.values().sum::<usize>() >= self.wanted * MOST_STOPS_FOR_A_CALL
     }
 
-    /// The size of this call, if it is to be judged: each kind that occurs gets as many.
+    /// The size of this call if it should be judged. Every kind that occurs gets the same number of judged calls.
     fn take(&mut self, state: &State) -> anyhow::Result<Option<Option<u64>>> {
         let size = self.card.size_argument.map(|index| argument(state, index)).transpose()?;
         let kind = kind(size);
@@ -559,7 +562,7 @@ impl<'a> Judging<'a> {
         Ok(())
     }
 
-    /// A page of the library that no twin of this call has touched: its bytes are not needed.
+    /// A library page that no twin of this call used, so its bytes can be overwritten.
     fn room_for_the_loop(&self, state: &State, tape: &mut Tape<'_>) -> anyhow::Result<LoopPlace> {
         let touched: BTreeSet<u64> = tape.recorded().map(|(page, _)| page).collect();
         let (entry_va, sregs) = (state.regs()?.rip, state.sregs()?);
@@ -621,7 +624,7 @@ impl<'a> Judging<'a> {
     }
 }
 
-/// What the card says a call changes, as it is before this one.
+/// The data that the card says a call changes, with its values from before this call.
 fn kept(card: &Card, state: &State, tape: &mut Tape<'_>) -> anyhow::Result<Vec<Kept>> {
     let one = |changes: &Changes| {
         let mut address = argument(state, changes.argument)?;
@@ -638,7 +641,7 @@ fn mean(calls: &[(u64, f64, f64)], of: impl Fn(&(u64, f64, f64)) -> f64) -> f64 
     calls.iter().map(of).sum::<f64>() / calls.len() as f64
 }
 
-/// The middle one of each kind's timed calls, and what they come to.
+/// The typical time of each kind of call, and the best and worst speedup.
 fn speeds(
     times: BTreeMap<&'static str, Vec<(u64, f64, f64)>>,
     seen: &BTreeMap<&'static str, usize>,
@@ -649,7 +652,7 @@ fn speeds(
     for (kind, mut calls) in times {
         calls.sort_by(|a, b| (a.1 / a.2).total_cmp(&(b.1 / b.2)));
         let (size, old, new) = match kind {
-            // Of all of them together: what counts is the time they take, and most of it goes to a few long ones.
+            // Based on the total time of all calls, because a few long calls account for most of it.
             ANY => (0, mean(&calls, |call| call.1), mean(&calls, |call| call.2)),
             _ => calls[calls.len() / 2],
         };
@@ -668,8 +671,8 @@ fn speeds(
     (nanoseconds, faster)
 }
 
-/// Judges `candidates` side by side on the same live calls of `scout`, or old against old without any. The first
-/// `skip` calls go by.
+/// Judges `candidates` side by side on the same live calls of `scout`. Without candidates, it compares the original
+/// with itself. The first `skip` calls are not judged.
 #[allow(clippy::too_many_arguments)]
 pub async fn judge(
     control: &Control,
@@ -701,7 +704,8 @@ fn calls_dir(card: &Card) -> PathBuf {
     PathBuf::from(host::CALLS).join(&card.name)
 }
 
-/// The same on the calls that `capture --keep` saved. Never the last word: `apply` takes only live verdicts.
+/// Judges calls saved by `capture --keep`. Useful for a quick look only: `apply` accepts live verdicts and nothing
+/// else.
 pub fn judge_saved(
     card: &Card,
     place: &Place,
@@ -726,11 +730,11 @@ pub fn judge_saved(
     Ok(judging.verdicts(SAVED))
 }
 
-/// What a verdict's `scout` says when its calls were saved ones.
+/// The `scout` value in a verdict that is based on saved calls.
 pub const SAVED: &str = "saved";
 
-/// Stops `scout` at `calls` calls and lets it go on. Gives the milliseconds each stop took. With `keep`, each call is
-/// run once and saved with all memory it touched.
+/// Stops `scout` at `calls` calls and resumes it each time. Returns the milliseconds of each stop. With `keep`, each
+/// call is run once and saved together with all memory it used.
 #[allow(clippy::too_many_arguments)]
 pub async fn capture(
     control: &Control,
@@ -759,7 +763,7 @@ pub async fn capture(
         if keep {
             let mut source = ScoutSource { control, region: &scout.region.name, size: place.size, arrival };
             let mut tape = Tape::new(&mut source);
-            // A new version needs these two, though the original may not touch the second.
+            // A new version needs these two pages, although the original may not use the second one.
             tape.page(place.entry_page)?;
             tape.page(place.free_page)?;
             let old = Version { name: "old".into(), puts: undo(records, place, &mut tape)?, begins: 0 };

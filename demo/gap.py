@@ -1,5 +1,5 @@
-"""How long a machine stands still: asks to be woken every millisecond, before every other program, and notes how much
-later than asked it was. Prints the middle and the five largest, in milliseconds. Runs in a machine.
+"""Measures how long a machine is paused. The script asks to be woken every millisecond with the highest priority, and
+records how late each wake-up is. Prints the median and the five longest delays in milliseconds. Runs inside a machine.
 
   gap.py [seconds]
 """

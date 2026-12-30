@@ -1,6 +1,6 @@
 use std::process::Command;
 
-/// The task text tells a proposer to put these names into `target("...")`.
+/// The task text tells the author of a version to use these names in `target("...")`.
 #[test]
 fn gcc_knows_every_feature_by_the_name_the_task_text_gives() {
     for (_, name) in kinship::gate::known_features() {

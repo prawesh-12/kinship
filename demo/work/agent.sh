@@ -1,9 +1,9 @@
-# What a coding agent's machine has before the agent begins. Runs once in the parent, with network.
+# Installs what a coding agent's machine needs before the agent starts. Runs once in the parent, with network access.
 set -euo pipefail
 apt-get update -q
 apt-get install -yq --no-install-recommends python3 python3-pip git ca-certificates procps
 cd /work
-# Pure Python and compiled packages that agents often install, as real wheels.
+# Real wheels of packages that agents often install, both pure Python and compiled.
 python3 -m pip download --quiet --disable-pip-version-check --dest wheels \
     requests==2.32.5 flask==3.1.2 rich==14.2.0 sympy==1.14.0 pydantic==2.12.5 numpy==2.3.5 pytest==9.0.2
 python3 -m pip install --quiet --disable-pip-version-check --no-index --find-links wheels --target tools pytest

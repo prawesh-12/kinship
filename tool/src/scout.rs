@@ -1,4 +1,4 @@
-//! Throwaway egress-blocked scout forks used for `atlas`, capture, and judging.
+//! Scouts: temporary forks without network access, used to build the atlas, capture calls, and judge code.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -14,7 +14,8 @@ use crate::{host, vx};
 pub const SCOUT_PREFIX: &str = "kinship-scout-";
 pub const NOW_POINT_PREFIX: &str = "kinship-now-";
 
-/// A fork that is stopped and looked into. Removed when dropped, with the point made for it, unless it was there before.
+/// A fork that can be stopped and inspected. When dropped, it is removed together with the point made for it, unless it
+/// existed before.
 #[derive(Debug)]
 pub struct Scout {
     pub machine: String,
@@ -30,7 +31,7 @@ impl Scout {
         host::orders(&self.socket)
     }
 
-    /// Where its calls come from, as a verdict says it.
+    /// Where its calls come from, as written in a verdict.
     pub fn described(&self) -> String {
         format!("{} ({})", self.machine, self.point)
     }
@@ -48,16 +49,16 @@ impl Drop for Scout {
     }
 }
 
-/// Which machine to look into.
+/// Which machine to inspect.
 #[derive(Debug, Clone, Copy)]
 pub enum Origin<'a> {
     /// A fork of this point.
     Point(&'a str),
-    /// A fork of this running relative as it is now.
+    /// A fork of this running family machine in its current state.
     Relative(&'a str),
-    /// A scout that is there already, and stays.
+    /// An existing scout, which is not removed afterwards.
     Existing(&'a str),
-    /// A fork of the point this family machine was made from.
+    /// A fork of the point that this family machine was created from.
     FamilyOf(&'a str),
 }
 
@@ -70,7 +71,7 @@ pub async fn get(origin: Origin<'_>) -> anyhow::Result<Scout> {
     }
 }
 
-/// A name no other scout or point has, also of this process.
+/// A name that no other scout or point has, including those of this process.
 fn fresh_name(prefix: &str) -> String {
     static MADE: AtomicU32 = AtomicU32::new(0);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
@@ -93,7 +94,7 @@ fn boot_disk(point: &Value) -> anyhow::Result<&str> {
         .context("the point has no disk")
 }
 
-/// The network of the first net in a machine's or a point's `shape`.
+/// The network of the first network device in the `shape` of a machine or a point.
 fn network(described: &Value) -> Option<&str> {
     let devices = described.pointer("/shape/devices")?.as_array()?;
     devices
@@ -110,7 +111,7 @@ pub async fn make(point: &str) -> anyhow::Result<Scout> {
 
     let copy = id_of(&vx::json(&["disk", "copy", boot_disk(&info)?, "--name", &name])?, "copied disk")?;
     let created = vx::bytes(&["disk", "wait", &copy]).and_then(|_| {
-        // Only this server's memory can be looked into.
+        // Only memory on this server can be inspected.
         let here = host::node()?;
         vx::json(&[
             "machine", "create", &copy, "--point", point, "--name", &name, "--net", &net, "--egress", "eth0=none",
@@ -120,7 +121,7 @@ pub async fn make(point: &str) -> anyhow::Result<Scout> {
     let machine = match created.and_then(|made| id_of(&made, "scout")) {
         Ok(machine) => machine,
         Err(why) => {
-            // The machine may be there though it did not come up.
+            // The machine may exist even though it did not start.
             for left in list()?.iter().filter(|left| left.name == name) {
                 remove(&left.id);
             }
@@ -141,8 +142,8 @@ pub async fn make(point: &str) -> anyhow::Result<Scout> {
     }
 }
 
-/// Has the scout do what the family's file says its machines will do (`begin`, with a number that grows in `$n`): for a
-/// family whose point only waits for work, such as the image of a training task.
+/// Makes the scout do the work that the family's file describes in `begin`. A counter is available in `$n`. This is for
+/// a family whose point only waits for work, such as the image of a training task.
 fn begin(scout: &Scout) -> anyhow::Result<()> {
     let machines = host::machines()?;
     let base = host::base_layer(&scout.region);
@@ -158,7 +159,7 @@ fn begin(scout: &Scout) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Capture a fresh point of a running relative and launch a scout from it.
+/// Takes a new point of a running family machine and starts a scout from it.
 pub async fn make_from(machine: &str) -> anyhow::Result<Scout> {
     let start = Instant::now();
     let name = fresh_name(NOW_POINT_PREFIX);
@@ -196,7 +197,7 @@ async fn existing(machine: &str) -> anyhow::Result<Scout> {
     })
 }
 
-/// The machine's memory and its vmm's socket, once this server has both.
+/// Waits until this server has the machine's memory and its vmm's socket.
 async fn held(machine: &str) -> anyhow::Result<(host::Region, PathBuf)> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -212,7 +213,8 @@ async fn held(machine: &str) -> anyhow::Result<(host::Region, PathBuf)> {
     }
 }
 
-/// What `family.sh` wrote, of whoever called sudo: `family.json` first, then `family-<name>.json` of each other one.
+/// Reads the files that `family.sh` wrote for the user who called sudo: `family.json` first, then each
+/// `family-<name>.json`.
 fn family_files() -> Vec<Value> {
     let homes = [
         std::env::var("SUDO_USER").ok().map(|user| format!("/home/{user}")),
@@ -232,12 +234,13 @@ fn family_files() -> Vec<Value> {
             }
         }
     }
-    // The one KINSHIP_FAMILY names is first, and `family.json` before `family-...`.
+    // The family named by KINSHIP_FAMILY comes first, and `family.json` comes before `family-...`.
     found.sort_by(|a, b| (a.0, a.1.replace(".json", "")).cmp(&(b.0, b.1.replace(".json", ""))));
     found.into_iter().map(|(_, _, family)| family).collect()
 }
 
-/// Whether `layer` is a machine's of the family that `KINSHIP_FAMILY` names. When it names none, every layer is.
+/// Whether `layer` belongs to a machine of the family named by `KINSHIP_FAMILY`. Without that variable, every layer
+/// matches.
 pub fn is_in_the_named_family(layer: &str) -> bool {
     if std::env::var("KINSHIP_FAMILY").unwrap_or_default().is_empty() {
         return true;
@@ -253,8 +256,8 @@ fn forks(family: &Value) -> Vec<&str> {
     forks.into_iter().flatten().filter_map(Value::as_str).collect()
 }
 
-/// The point a family machine was made from. Virtax does not say it of a machine, so it comes from the files that
-/// `family.sh` wrote, for a machine that has the same lowest layer as one named there, or from `KINSHIP_POINT`.
+/// The point that a family machine was created from. Virtax does not report it, so it comes from the files of
+/// `family.sh`, for a machine with the same lowest layer as one listed there, or from `KINSHIP_POINT`.
 pub fn point_of(machine: &str) -> anyhow::Result<String> {
     let machines = host::machines()?;
     let base = |id: &str| machines.get(id).and_then(host::base_layer);
@@ -269,7 +272,7 @@ pub fn point_of(machine: &str) -> anyhow::Result<String> {
         .with_context(|| format!("the point {machine} was made from is not known: set KINSHIP_POINT to it"))
 }
 
-/// The running machines on this server but for scouts, by the lowest layer they share.
+/// The running machines on this server except scouts, grouped by the lowest layer they share.
 pub fn families() -> anyhow::Result<BTreeMap<String, Vec<String>>> {
     let scouts = list()?;
     let mut families: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -283,8 +286,8 @@ pub fn families() -> anyhow::Result<BTreeMap<String, Vec<String>>> {
     Ok(families)
 }
 
-/// The machines of the family that is worked on: the one that `KINSHIP_FAMILY` or else `family.json` names, else the
-/// largest here.
+/// The machines of the current family. That is the one named by `KINSHIP_FAMILY`, otherwise the one in `family.json`,
+/// otherwise the largest on this server.
 pub fn family() -> anyhow::Result<Vec<String>> {
     let families = families()?;
     let named = family_files().first().and_then(|file| {
@@ -296,15 +299,16 @@ pub fn family() -> anyhow::Result<Vec<String>> {
         .context("no machine runs on this server: wake one machine of the family first")
 }
 
-/// The running machines that have `parent` under them, but for scouts.
+/// The running machines that have the layer `parent`, except scouts.
 pub fn relatives(parent: &str) -> anyhow::Result<Vec<String>> {
     let machines = host::machines()?;
     let has = |id: &String| machines.get(id).is_some_and(|region| region.under.iter().any(|layer| layer == parent));
     Ok(families()?.into_values().flatten().filter(has).collect())
 }
 
-/// A scout at another moment of work: from a relative taken by chance, not `not`, else from the family's point. Gives
-/// the relative, and how many calls to let go first: forks of one point all begin with the same calls.
+/// Creates a scout at a different point of the work: from a random family machine other than `not`, or else from the
+/// family's point. Returns that machine, and how many calls to skip. Calls are skipped only for the family's point,
+/// because all its forks start with the same calls.
 pub async fn fresh(parent: &str, not: Option<&str>) -> anyhow::Result<(Scout, Option<String>, usize)> {
     let mut all = relatives(parent)?;
     if all.len() > 1 {
@@ -322,7 +326,7 @@ pub async fn fresh(parent: &str, not: Option<&str>) -> anyhow::Result<(Scout, Op
     }
 }
 
-/// Stop and remove a scout machine and its disk. Never fails loudly: it is called on every way out.
+/// Stops and removes a scout and its disk. It never returns an error, because it runs on every exit path.
 pub fn remove(machine: &str) {
     let _ = vx::bytes(&["machine", "stop", machine, "--force", "--wait"]);
     if let Err(why) = vx::bytes(&["machine", "remove", machine, "--disks", "all"]) {
@@ -370,7 +374,7 @@ pub fn remove_all() -> anyhow::Result<usize> {
     Ok(scouts.len())
 }
 
-/// What the family's processors can do, as the machines' Linux says it.
+/// The CPU features of the family's machines, as reported by their Linux.
 pub fn cpu_flags(scout: &Scout) -> anyhow::Result<BTreeSet<String>> {
     let answer = vx::inside(&scout.machine, &["grep", "-m1", "^flags", "/proc/cpuinfo"])?;
     let answer = String::from_utf8_lossy(&answer);

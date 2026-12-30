@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""What a coding agent's machine does, again and again: installs packages, clones and checks a repository, unpacks a
-source archive, and runs a test suite. Everything lies in the machine: no network is used.
+"""The work of a coding agent's machine, in a loop: install packages, clone and check a repository, unpack a source
+archive, and run a test suite. Everything is stored in the machine, so no network is needed.
 
-  agent.py               for ever, picked by chance
-  agent.py same TIMES    the same tasks every time, and what they took
+  agent.py               random tasks, without end
+  agent.py same TIMES    the same tasks every time, with their CPU time
 """
 
 import csv
@@ -18,7 +18,8 @@ PACKAGES = ["requests", "flask", "rich", "sympy", "pydantic", "numpy"]
 
 
 def install(chance):
-    """`pip install` of some packages. Right: every tenth installed file is, by its SHA-256, what its package says."""
+    """Runs `pip install` on some packages. Checks the SHA-256 of every tenth installed file against the package's own
+    list."""
     into = scratch("site")
     wanted = chance.sample(PACKAGES, 2)
     run("python3", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-index",
@@ -29,7 +30,7 @@ def install(chance):
     for record in records:
         with open(record, newline="") as lines:
             for number, (name, digest, _) in enumerate(csv.reader(lines)):
-                # Scripts lie elsewhere under --target.
+                # With --target, scripts are installed in another folder.
                 if number % 10 == 0 and digest.startswith("sha256=") and not name.startswith(".."):
                     found = hashlib.sha256((into / name).read_bytes()).digest()
                     import base64
@@ -38,7 +39,8 @@ def install(chance):
 
 
 def clone(chance):
-    """A clone as over a network, a checkout of some commit, and `git fsck`. Right: git finds nothing changed."""
+    """Clones a repository as over a network, checks out a random commit, and runs `git fsck`. git must report no
+    changes."""
     into = scratch("clone") / "click"
     commit = chance.choice((WORK / "commits").read_text().split())
     run("git", "clone", "--quiet", "--no-local", WORK / "repo.git", into)
@@ -48,7 +50,7 @@ def clone(chance):
 
 
 def unpack(chance):
-    """A source archive and three wheels, unpacked by Python as build tools do. Right: the names and sizes are."""
+    """Unpacks a source archive and three wheels with Python, as build tools do. Checks the names and sizes."""
     into = scratch("unpack")
     with tarfile.open(WORK / "source.tar.gz") as archive:
         archive.extractall(into, filter="data")
@@ -59,7 +61,7 @@ def unpack(chance):
 
 
 def test(_):
-    """The project's own tests. Right: all pass."""
+    """Runs the project's own tests. All must pass."""
     into = scratch("test")
     run("git", "clone", "--quiet", "--no-local", WORK / "repo.git", into / "click")
     run("git", "-C", into / "click", "checkout", "--quiet", (WORK / "tested").read_text().strip())
