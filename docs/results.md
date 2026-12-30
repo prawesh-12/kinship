@@ -18,7 +18,7 @@ I did not change the workloads after I saw the results. The raw data is in [work
 | **Data preparation, whole job** (20 files) | 3.88 s | 3.75 s | +3.3% | -4.0% | +7.8% | 0.9% |
 | **One RL rollout** | 2.03 s | 1.87 s | +8.7% | | | 1.4% |
 
-- **AI agents** install packages, clone and check a repository, unpack archives, and run a test suite. Each VM does this in its own order, without a network. `pip install` hardly gains, because its time goes to the Python interpreter.
+- **AI agents** install packages, clone and check a repository, unpack archives, and run a test suite. Each VM does this in its own order, without a network. About 94% of the saved time comes from the two tasks that clone a repository, so an agent that rarely clones gains less. The clones use a repository inside the VM, so the VM also does the work of the sending side. `pip install` hardly gains, because its time goes to the Python interpreter.
 - **Data preparation** reads web pages from `.warc.gz` files, extracts the text, drops poor pages and duplicates, and writes `.jsonl.gz` files.
 - **An RL rollout** creates a new VM, clones a repository, applies a change, runs the tests, and returns a reward. A single rollout varies by more than the gain. I therefore ran 1,440 of them, and the table shows the mean gain. Its 95% confidence interval is 7.3% to 10.1%. The interval for the original against itself includes zero.
 
@@ -31,11 +31,11 @@ I did not change the workloads after I saw the results. The raw data is in [work
 | `longest_match` (`at_3340`) | zlib | 11% of the data family's time | 1.1 to 1.2 times | 402 bytes |
 | `crc32_z` and `adler32_z` | zlib | less than 1% in both families | 3.2 and 3.0 times | 784 and 928 bytes |
 
-Claude wrote all five versions.
+An AI model built all five versions. The cards for `sha1_process` and `inflate_fast` told it which techniques to use, and I had already built a faster `sha1_process` before that.
 
 `longest_match` is close to the lowest speedup that Kinship accepts, which is 1.1 times. In one run, Kinship measured 1.06 times for the same code and refused it.
 
-The two checksum functions show why `kinship top` matters. I started with them, in a loop that does little else, and each VM decompressed 4.5 GB/s instead of 1.9 GB/s. In a real job, that speedup is not noticeable. The full profiles are in [top-agent.json](../demo/results/top-agent.json) and [top-data.json](../demo/results/top-data.json).
+The two checksum functions show why `kinship top` matters. I started with them, in a loop that does little else, and each VM decompressed 4.5 GB/s instead of 1.9 GB/s. In a real job, that speedup is not noticeable. The 40 hottest functions of each family are in [top-agent.json](../demo/results/top-agent.json) and [top-data.json](../demo/results/top-data.json).
 
 ## Speed of the rollout itself
 
@@ -51,7 +51,8 @@ These numbers come from 10 forks with 512 MB each, which only compress, decompre
 |---|---|
 | Longest pause of a program within 25 s, with 87 changes | 26 ms |
 | Longest pause of a program within 25 s, without changes | 5.2 ms |
-| Cost of `kinship top` while it runs, at 100 samples a second | 3% of the work of five busy VMs. Two runs without it differ by 1.1% |
+| Cost of `kinship top` while it runs, at 100 samples a second | 3 to 5% of the work of five busy VMs. Two runs without it differ by 1.1% |
+| Pause of a running VM while a scout is forked from it | 29 ms |
 | Create a scout, stop it once, and remove it | 0.48 s |
 | Time that a scout is stopped for one judged call | 40 ms |
 | Memory for two improvements, shared by the whole family | 20 KB |
@@ -64,14 +65,14 @@ This chart shows the checksum loop, so it illustrates the rollout and not the ga
 
 ## The whole loop without supervision
 
-I ran `kinship cycle --rounds 2 --spread` on the agent family with Claude, and did not intervene. It took 58 minutes:
+I ran `kinship cycle --rounds 2 --spread` on the agent family with an AI model, and did not intervene. It took 58 minutes:
 
 1. It found git's SHA-1 function. It refused one version that was correct but hardly faster, and accepted the next one.
 2. It found `inflate_fast` and accepted the first version.
 3. It rolled out both improvements and offered them to the other families.
 4. It judged all of them again.
 
-[cycle-agents.jsonl](../demo/results/cycle-agents.jsonl) is the log of that run.
+[cycle-agents.jsonl](../demo/results/cycle-agents.jsonl) is the log of that run. It lists the accepted versions only.
 
 ## Repeat the measurements
 

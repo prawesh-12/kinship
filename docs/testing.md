@@ -5,7 +5,7 @@ A wrong version of a function would corrupt data in every VM of a family. This p
 ## Does the judge catch wrong versions?
 
 - **The original against itself:** 0 of 32,500 calls differed. Kinship runs the original twice for every judged call.
-- **Three wrong versions, written by hand:** the judge caught `wrong-late` and `wrong-tail` within 12 calls, every time.
+- **Three wrong versions, built on purpose:** the judge caught `wrong-late` and `wrong-tail` in every judgement of 300 calls or more. With only 100 calls, it missed `wrong-tail` 8 out of 100 times.
 - **The hardest wrong version:** `wrong-final` gives a wrong result in 149 of 30,000 calls, which is about 1 in 200. A judgement of 300 calls missed it 17 out of 90 times. A judgement of 1,000 calls caught it 30 out of 30 times. By calculation, 1,000 calls miss it about once in 150 times.
 
 For this reason, a version must pass 1,000 calls before every VM gets it, and `kinship watch` keeps judging afterwards.
@@ -31,7 +31,7 @@ For this reason, a version must pass 1,000 calls before every VM gets it, and `k
 - a fork of an improved VM,
 - and a VM after a restart of the virtax worker.
 
-`demo/vm/two-servers.sh` creates a cluster of two servers that share one storage pool. A VM on the second server got the improvement 0.1 s after the record was there. A VM that moved between the servers while it worked kept the improvement. I also told the second server that its CPU has no AVX-512, which the code needs. The worker then removed the improvement from every VM on that server.
+`demo/vm/two-servers.sh` creates a cluster of two servers that share one storage pool. A VM on the second server got the improvement 0.1 s after the record was there. A VM that moved between the servers while it worked kept the improvement. I also changed a record so that its code seemed to need AVX-512, which the CPU of the second server does not have. The worker then removed the improvement from every VM on that server.
 
 ## Does it hold under load?
 
@@ -44,7 +44,7 @@ For this reason, a version must pass 1,000 calls before every VM gets it, and `k
 | Checksums | 30 min | 8,342 |
 | Agents and data at the same time, on the last build | 10 min | 1,458, with 28 sleeps |
 
-No VM gave a wrong result, and no VM restarted. The slowest door closed 9 s after its withdrawal.
+No VM gave a wrong result, and no VM restarted. The logs of these runs are not in the repository. The slowest door closed 9 s after its withdrawal.
 
 The kernel module has its own test. It inserted and removed a layer 162,281 times while threads read and wrote the same pages. No write was lost, and every read returned either the old byte or the new byte.
 
@@ -61,4 +61,4 @@ All of them are fixed.
 
 ## What the tests do not prove
 
-A comparison on real calls says nothing about a call that never happened. It is evidence and not a proof. That is why Kinship keeps judging after a rollout, and why a withdrawal takes seconds.
+A comparison on real calls says nothing about a call that never happened. It is evidence and not a proof. That is why Kinship keeps judging after a rollout and can withdraw a version from every VM.

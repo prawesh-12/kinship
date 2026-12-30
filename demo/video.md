@@ -6,7 +6,7 @@ The video shows the lab as it is. A command is cut only where the table says so.
 |---|---|---|
 | 0:00 | Title. Then `demo/progress.sh`: the agents' VMs, each counting its tasks | AI coding agents run in their own VMs. There are thousands of them, and all are copies of one. They all run the same git, the same zlib, and the same Python. |
 | 0:15 | `kinship top`, the first lines | Kinship is a command-line tool. Its first command shows where all these VMs spend their time. Almost a fifth goes into one function: git's SHA-1. I can't stop the VMs to install a faster one, because the agents would lose their work. |
-| 0:35 | The task text, then Claude's version, scrolling. Cut | So I ask an AI model for a faster version. And I don't trust the answer. |
+| 0:35 | The task text, then the AI model's version, scrolling. Cut | So I ask an AI model for a faster version. And I don't trust the answer. |
 | 0:50 | `kinship propose`: the first version REFUSED, the second ACCEPTED | This version is faster, and it is right on every call the agents make. But it no longer detects SHA-1 attacks, and the function's own test catches that. The next version passes. Then it runs next to the original, on real calls, in a copy of a live VM. Every byte must be the same. |
 | 1:20 | `kinship rollout`: one VM, then all. The task counts keep rising | Now it goes into the memory that all these VMs share. First one VM gets it, then all of them, while they work. Nothing restarts. |
 | 1:45 | A sleeping VM wakes up. A new fork. `kinship spread` | A sleeping VM has it when it wakes up. A new VM starts with it. Another family, for RL training, gets it after its own checks. |

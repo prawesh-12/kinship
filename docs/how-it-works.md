@@ -1,34 +1,14 @@
 # How Kinship works
 
-This page explains what happens between "this function is slow" and "every VM uses a faster one". The [README](../README.md) defines the words family, card, improvement, door, scout, and twin.
+[The problem that Kinship solves](the-problem.md) explains why Kinship exists. This page explains what happens between "this function is slow" and "every VM uses a faster one". The [README](../README.md) defines the words family, card, improvement, door, scout, and twin.
 
-```mermaid
-flowchart TB
-    subgraph tool["kinship, a command on the server"]
-        TOP["top<br/>where does the family spend its time?"] --> PRO["propose<br/>ask for faster C code"]
-        PRO --> GATE["gate<br/>is it plain code that fits?"]
-        GATE --> JUDGE["judge<br/>old against new, on live calls"]
-        JUDGE --> ROLL["rollout<br/>5, 25, 100%"]
-        ROLL --> WATCH["watch<br/>keep judging, withdraw if needed"]
-    end
-    TWIN["twin<br/>tiny KVM VM that runs one call"]
-    REC[("records")]
-    subgraph virtax["virtax, with my changes"]
-        WORKER["virtax-worker"]
-        VMM["virtax-vmm"]
-        MOD["host module"]
-    end
-    FAM["the family: running, asleep, or not created yet"]
-    TOP -- "Sample" --> VMM
-    JUDGE -- "Catch, LetOn" --> VMM
-    JUDGE --> TWIN
-    ROLL --> REC --> WORKER -- "insert, take_out" --> MOD --> FAM
-    VMM --> FAM
-```
+![The architecture: the kinship command samples VMs and stops scouts through virtax-vmm, replays calls in a twin, and creates records. virtax-worker applies the records through the kernel module, which inserts new layers above the shared memory of the VMs](../assets/architecture.png)
 
 ## Why it builds on virtax
 
 Virtax keeps the memory of a VM as a stack of layers. All forks of a snapshot share the lower layers. A layer that sits right above the shared part therefore fits every VM of the family.
+
+![Each VM has a private layer on top. Below it are the two layers that Kinship inserts, the same for all VMs: the jump to the new code, which a withdrawal removes, and the faster function. At the bottom is the shared memory of the snapshot with the old, slow function](../assets/layers.png)
 
 Other platforms also let VMs share the memory of a snapshot, and I tried parts of this idea with plain KVM. Virtax made it practical for two reasons. The layers already exist in a kernel module on the host, so a layer can be inserted below a running VM and removed again. The virtax worker also knows the stack of every VM.
 
@@ -52,7 +32,7 @@ Ubuntu removes the names of internal functions, and the hottest functions in my 
 Each improvement consists of two layers:
 
 - The **code layer** contains the last code page of the library. The new function is in the unused bytes after the library's own code.
-- The **door layer** contains the jump that sends callers to the new function.
+- The **door layer** contains the jump that sends callers to the new function. The drawing above calls it "the jump to the new code".
 
 The code layer goes in first. Only the door layer is ever removed, because a thread may still be executing the new code.
 
@@ -77,7 +57,7 @@ The two runs of the original must be equal. If they differ, or if a call cannot 
 git's SHA-1 function also looks for known collision attacks. No normal call contains one, so a version that lost this check would pass on every live call. A function can therefore have its own test, `check.c`, which every version must pass first:
 
 - The test for git's SHA-1 uses random blocks and the four published collision files.
-- The test for `inflate_fast` decodes random data with random codes. Its buffers end next to memory that cannot be accessed. This test found two accesses past the end of a buffer in a version that I wrote by hand.
+- The test for `inflate_fast` decodes random data with random codes. Its buffers end next to memory that cannot be accessed. This test found two accesses past the end of a buffer in a version that I built myself.
 
 ## Refuse unsafe code before it runs
 
@@ -111,7 +91,7 @@ In my tests, the versions of git's SHA-1 and `inflate_fast` went from the agent 
 
 ## What I changed in virtax
 
-The changes are on the branch `kinship` of [my fork](https://github.com/prawesh-12/virtax). They have about 2,100 lines, and two fifths of them are tests.
+The changes are on the branch `kinship` of [my fork](https://github.com/prawesh-12/virtax). They add about 2,300 lines, and two fifths of them are tests. [What I changed in virtax](virtax-changes.md) explains each part with diagrams. These are the files:
 
 | Part | Files | Change |
 |---|---|---|

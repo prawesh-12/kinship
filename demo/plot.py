@@ -125,7 +125,7 @@ def jobs(results, path):
 
     parts = [f'<rect width="{WIDTH}" height="{tall}" fill="{SURFACE}"/>',
              text(24, 34, "How much more work the same processor does", 20, INK, weight="600"),
-             text(24, 58, "In percent. A dot is the middle, a line goes from the worst round to the best. For RL: the mean, and its 95% range.")]
+             text(24, 58, "In percent. A dot is the median, a line goes from the worst round to the best. For RL: the mean, and its 95% range.")]
     for tick in range(int(low), int(high) + 1, 5):
         parts.append(f'<line x1="{x(tick):.1f}" x2="{x(tick):.1f}" y1="{top - 16}" y2="{tall - 40}" stroke="{QUIET if tick == 0 else GRID}"/>')
         if tick % (10 if high - low > 50 else 5) == 0:

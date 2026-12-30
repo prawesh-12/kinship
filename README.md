@@ -2,33 +2,117 @@
 
 **Kinship is a command-line tool for servers that run [virtax](https://github.com/boxd-sh/virtax) microVMs. It speeds up a slow library function in every running copy of a VM at once, without a restart.**
 
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+  - [How to read this chart](#how-to-read-this-chart)
+- [The problem](#the-problem)
+  - [Why not just update git?](#why-not-just-update-git)
+- [What I changed in virtax](#what-i-changed-in-virtax)
+- [Use cases](#use-cases)
+  - [When Kinship does not help](#when-kinship-does-not-help)
+- [Why this matters for AI clusters](#why-this-matters-for-ai-clusters)
+  - [What the gains would mean for 1,000 servers](#what-the-gains-would-mean-for-1000-servers)
+- [Words that Kinship uses](#words-that-kinship-uses)
+- [How you use it](#how-you-use-it)
+  - [All commands](#all-commands)
+- [How it works](#how-it-works)
+  - [The workflow](#the-workflow)
+  - [The architecture](#the-architecture)
+- [Is it safe?](#is-it-safe)
+- [Build and run](#build-and-run)
+  - [Use the CLI in the VM](#use-the-cli-in-the-vm)
+- [Limits](#limits)
+- [Repository layout](#repository-layout)
+- [How I built this](#how-i-built-this)
+  - [The idea](#the-idea)
+  - [What is new](#what-is-new)
+  - [Where AI is part of the product](#where-ai-is-part-of-the-product)
+- [Related work](#related-work)
+- [Licences](#licences)
+
+---
+
+## Overview
+
 AI platforms often start thousands of sandboxes as copies of one VM. They all run the same git, the same zlib, and the same Python. If one function in those files is slow, every sandbox pays for it. Kinship finds that function, gets a faster version of it from an AI model, tests the version on real calls, and puts it into all the running VMs through the memory they share. One command takes it back.
 
-**In my tests, AI agent sandboxes got 17.9% more work done on the same CPU time.** By calculation, a cluster of 1,000 servers that are busy with such work would need about 150 fewer. [Why this matters for AI clusters](#why-this-matters-for-ai-clusters) shows the calculation and its assumptions.
+**In my tests, VMs that imitate a coding agent got 17.9% more work done in the same CPU time.** By calculation, a cluster of 1,000 servers that are busy with such work would need about 150 fewer. About 94% of the saving comes from the two tasks that clone a git repository, so an agent that rarely clones gains less. [Why this matters for AI clusters](#why-this-matters-for-ai-clusters) shows the calculation and its assumptions.
 
 ![How much more work agents, data preparation and RL rollouts get done](demo/results/whole-jobs.svg)
 
+### How to read this chart
+
+Each row is one kind of work. The number on the right is the gain: +17.9% means that a VM finishes 17.9% more tasks in the same CPU time.
+
+- **The dot** is the typical gain, the median of all rounds.
+- **The line** goes from the worst round to the best round. A short line means a steady result. If a line crosses 0%, some rounds were slower than before.
+- **The thick rows** are whole jobs. The thin rows under "AI agents" show the four tasks of that job. Most of its gain comes from the two tasks that clone a git repository.
+- **The RL row** shows the mean of 1,440 short runs and its 95% confidence interval.
+
+---
+
+## The problem
+
+A *slow function* is a small part of a program that runs millions of times and wastes CPU time on each call. In 2017, git switched to a SHA-1 function that detects attacks, although its developers measured it as [2.7 times slower](https://github.com/git/git/commit/8325e43b82dd0bd00c37abed45861bb8c155b022) than the one before. Most git commands hardly notice, but checking a downloaded copy of the Linux repository took 4 min 19 s instead of 2 min 19 s.
+
+![One snapshot with Ubuntu, git, zlib, and Python is copied into 10,000 agent VMs. Each of them contains the same slow SHA-1 function](assets/problem.png)
+
+### Why not just update git?
+
+There are two usual ways, and both are hard with thousands of VMs:
+
+- **A new image** reaches only new VMs. To replace a running VM, you must stop it, and an agent that is hours into its task loses its work.
+- **An update inside each VM** must run in every VM, and sleeping VMs must wake up for it. Each VM then stores its own copy. Programs that are already running keep the old library.
+
+Neither way tells you whether the new code gives the same results as the old code on your real calls. Kinship makes one change on the server, tests it on real calls first, and can take it back.
+
+[The problem that Kinship solves](docs/the-problem.md) explains this step by step, with real examples and the reason why I built it on virtax.
+
+---
+
+## What I changed in virtax
+
+Virtax already shares the memory of a snapshot between all VMs that start from it. It had no way to change that shared memory under a running VM. I added this way to three parts of virtax:
+
+| Part of virtax | What it already did | What I added |
+|---|---|---|
+| **Kernel module** | Stacks the memory of each VM in layers | Two operations: insert a layer into the stack of a running VM, and take it out again |
+| **Worker**, one on each server | Creates, moves, and hibernates the VMs of its server | Gives the new layers to running VMs, to VMs that wake up, and to new VMs, and takes them away again |
+| **VMM**, one for each VM | Runs the VM | Shows where a VM spends its time, and stops a temporary copy of a VM at a function call, so that Kinship can test new code on that call |
+
+These changes add about 2,300 lines to virtax v0.1.23, and two fifths of them are tests. They remove only 39 lines, and the test suite of virtax's worker passes with them. The code is in [my fork of virtax](https://github.com/prawesh-12/virtax), and [this page shows every change](https://github.com/prawesh-12/virtax/compare/v0.1.23...kinship). The `kinship` command itself is in this repository. [What I changed in virtax](docs/virtax-changes.md) explains each part in detail, with diagrams.
+
+---
+
 ## Use cases
 
-Kinship is for you if you run many VMs that were forked from the same snapshot, and you cannot stop them to install an update.
+Kinship is for you if you run many VMs that were forked from the same snapshot. It helps most when they run for hours and you cannot replace them. For VMs that live for seconds, a new image also works, and Kinship only saves you from rebuilding it.
 
 | You run | Your problem | What Kinship does | More work in the same CPU time |
 |---|---|---|---|
 | **AI agent sandboxes** | An agent works for hours. A restart loses its session. | Swaps the slow functions while the agent keeps working. | **17.9%** |
 | **RL rollouts** | Each VM lives for a few seconds, and millions of them start. | Every new VM starts with the faster functions already in place. | **8.7%** |
-| **Data preparation** | Many workers run the same compression code for hours or days. | Speeds up that code in the middle of the job. | **3.3%** |
+| **Data preparation** | Many workers run the same compression code for hours or days. | Speeds up that code in the middle of the job. | **3.3%** (single rounds: -4.0% to +7.8%) |
 
-These numbers are for whole jobs, measured on a laptop. The jobs are scripts that I wrote to imitate each workload, such as cloning a repository and running its tests. No AI model runs in them. [docs/results.md](docs/results.md) has every measurement and explains how to repeat it.
+These numbers are for whole jobs, measured on a laptop. The jobs are scripts that I built to imitate each workload, such as cloning a repository and running its tests. No AI model runs in them. [docs/results.md](docs/results.md) has every measurement and explains how to repeat it.
 
-Kinship does not help in these cases:
+### When Kinship does not help
+
+There are four such cases:
 
 - **The time goes to the GPU, the network, or the Python interpreter.** Kinship replaces one compiled function at a time.
+- **Your running VMs come from a snapshot that was not prepared.** The library's pages must be pinned before you take the snapshot. To install my virtax fork, you must also stop or hibernate all VMs once.
 - **Your VMs do not share a snapshot.** Without a common snapshot, there is no shared memory to change.
 - **You do not use virtax.** Kinship depends on how virtax stores VM memory.
 
+---
+
 ## Why this matters for AI clusters
 
-AI agents and RL training run in sandboxes, and in very large numbers. The companies report these figures. They show the size of the field. As far as I know, none of these systems runs on virtax:
+AI agents and RL training run in sandboxes, and in very large numbers. These reported figures show the size of the field. As far as I know, none of these systems runs on virtax:
 
 | Who | Reported scale |
 |---|---|
@@ -37,11 +121,13 @@ AI agents and RL training run in sandboxes, and in very large numbers. The compa
 | Moonshot AI, for Kimi K3 | [More than 50 million sandboxes](https://arxiv.org/html/2612.11230v1) in total, built from over a million images |
 | Mistral AI | Handles [spikes of over 30,000 sandboxes](https://cloud.google.com/blog/products/containers-kubernetes/accelerate-agentic-rl-with-gke-agent-sandbox) on one cluster |
 
-Sandboxes run on CPUs, but they can also hold up the GPUs. The authors of SandWeaver, a sandbox service for training coding agents, write that ["insufficient CPU and memory capacity stalls expensive GPU-based model execution"](https://arxiv.org/abs/2612.11230). I also found the DeepSeek and Kimi figures in their paper.
+Sandboxes run on CPUs, but they can also hold up the GPUs. The authors of SandWeaver, a sandbox service for training coding agents, say that ["insufficient CPU and memory capacity stalls expensive GPU-based model execution"](https://arxiv.org/abs/2612.11230). I also found the DeepSeek and Kimi figures in their paper.
 
-Kinship uses what these sandboxes have in common. **You find, write, and test a faster function once, and every VM of the family gains from it.** Within a family, that work is the same for ten VMs and for ten thousand. Each server stores the new code once and not once per VM: 20 KB for two improvements.
+Kinship uses what these sandboxes have in common. **You find, build, and test a faster function once, and every VM of the family gains from it.** Within a family, that work is the same for ten VMs and for ten thousand. Each server stores the new code once and not once per VM: 20 KB for two improvements.
 
-This is what the measured gains would mean for a cluster of 1,000 servers that are fully busy with such work:
+### What the gains would mean for 1,000 servers
+
+The table takes a cluster of 1,000 servers that are fully busy with such work:
 
 | Work | Measured gain | CPU time saved for the same work | Servers freed, out of 1,000 |
 |---|---|---|---|
@@ -53,7 +139,9 @@ The gains are measured on a laptop, with scripts that imitate each kind of work.
 
 The gain is easiest to reach when many VMs share few images. With many images, `kinship spread` can reuse a version wherever the library is the same build, and it checks the version again for each family.
 
-Kinship needs VMs that share a snapshot, and this is where virtax matters. The SandWeaver paper says that large RL runs typically turn snapshots off, because resuming them costs time, CPU, and disk traffic. Virtax is [built to run thousands of machines from one template](https://github.com/boxd-sh/virtax#what-is-virtax). Its machines share the snapshot's memory, and [taking a snapshot copies nothing](https://github.com/boxd-sh/virtax#the-four-primitives). In [virtax's own benchmark](https://docs.virtax.dev/internals/performance) on server hardware, a machine started from a snapshot answers after 0.09 s. With Kinship, it has the faster code from the start.
+Kinship needs VMs that share a snapshot, and this is where virtax matters. The SandWeaver paper says that large RL runs typically turn snapshots off, because resuming them costs time, CPU, and disk traffic. Such systems would have to use snapshots before Kinship could help them. Virtax is [built to run thousands of machines from one template](https://github.com/boxd-sh/virtax#what-is-virtax). Its machines share the snapshot's memory, and [taking a snapshot copies nothing](https://github.com/boxd-sh/virtax#the-four-primitives). In [virtax's own benchmark](https://docs.virtax.dev/internals/performance) on server hardware, a machine started from a snapshot answers after 0.09 s. With Kinship, it has the faster code from the start.
+
+---
 
 ## Words that Kinship uses
 
@@ -67,6 +155,8 @@ The tool calls VMs *machines*. These words appear throughout its output and the 
 | **Door** | The jump that sends callers of the old function to the new code. Withdrawing an improvement removes only the door. |
 | **Scout** | A temporary fork of a VM, without network access. To look at real calls, Kinship stops the scout and not your VMs. Forking a scout from a running VM pauses that VM for about 30 ms. |
 | **Twin** | A tiny VM that replays one captured call: twice with the old code and once with the new code. |
+
+---
 
 ## How you use it
 
@@ -84,9 +174,9 @@ $ kinship top --seconds 90
 
 `at_374dc0` is git's SHA-1 function. Ubuntu strips the names of internal functions, so Kinship identifies this one by its offset in the file. "Can have a door" means that Kinship can redirect its callers to new code.
 
-**2. Describe the function once.** `kinship top --card 1` writes a draft card for line 1 of the table. You fill in the signature and what the function does, and save its original source next to the card as `old.c`. This repository has finished cards for five functions in git and zlib.
+**2. Describe the function once.** `kinship top --card 1` creates a draft card for line 1 of the table. You fill in the signature and what the function does, and save its original source next to the card as `old.c`. This repository has finished cards for five functions in git and zlib.
 
-**3. Get a faster version.** `kinship propose` sends the source and the card to a command of your choice, such as an AI model. It checks each answer with a static check, then with the function's own test, and then on live calls. This example replays two recorded versions: a wrong one that I wrote on purpose, and one from Claude (output shortened). The numbers count all tries so far.
+**3. Get a faster version.** `kinship propose` sends the source and the card to a command of your choice, such as an AI model. It checks each answer with a static check, then with the function's own test, and then on live calls. This example replays two recorded versions: a wrong one that I built on purpose, and one from an AI model (output shortened). The numbers count all tries so far.
 
 ```console
 $ kinship propose functions/git/at_374dc0/card.json --with 'COMMAND'
@@ -131,20 +221,29 @@ at_374dc0-1: at 100%, 2 of 2 running machines have it, after 0.1 s
 
 `kinship COMMAND --help` explains every option.
 
+---
+
 ## How it works
 
-Virtax keeps the memory of a VM as a stack of layers. VMs that were forked from the same snapshot share the lower layers. Kinship builds one small layer with the new code, and virtax inserts it into each VM's stack, right above the shared part. A running VM uses the new code from its next call on. A sleeping VM gets the layer when it wakes up, and a new VM starts with it.
+Virtax keeps the memory of a VM as a stack of layers. VMs that were forked from the same snapshot share the lower layers. Kinship builds two small layers, one with the new code and one with the jump to it. Virtax inserts them into each VM's stack, right above the shared part. A running VM uses the new code from its next call on. A sleeping VM gets the layers when it wakes up, and a new VM starts with them.
 
-```mermaid
-flowchart LR
-    TOP["top<br/>find the slow function"] --> PROPOSE["propose<br/>get a faster version"]
-    PROPOSE --> JUDGE["judge<br/>compare on live calls"]
-    JUDGE --> ROLLOUT["rollout<br/>5, 25, 100% of the VMs"]
-    ROLLOUT --> WATCH["watch<br/>keep judging"]
-    WATCH -- "a call differs" --> WITHDRAW["withdraw"]
-```
+![Each VM has a private layer on top. Below it are the two layers that Kinship inserts, the same for all VMs: the jump to the new code, which a withdrawal removes, and the faster function. At the bottom is the shared memory of the snapshot with the old, slow function](assets/layers.png)
+
+### The workflow
+
+These are the steps from a slow function to a faster one:
+
+![The Kinship workflow: top finds the slow function. kinship propose gets a faster version and judges it on live calls. rollout gives it to 5, 25, and 100% of the VMs, and watch keeps judging. A failed check in rollout or watch leads to withdraw](assets/workflow.png)
+
+### The architecture
+
+The `kinship` command decides, and virtax makes the change:
+
+![The architecture: the kinship command samples VMs and stops scouts through virtax-vmm, replays calls in a twin, and creates records. virtax-worker applies the records through the kernel module, which inserts new layers above the shared memory of the VMs](assets/architecture.png)
 
 [docs/how-it-works.md](docs/how-it-works.md) explains each step in detail.
+
+---
 
 ## Is it safe?
 
@@ -156,6 +255,8 @@ Kinship assumes that every new version is wrong until live calls show otherwise.
 - **Some functions have their own test.** git's SHA-1 must also detect collision attacks, which never appear in normal calls. A version that lost this ability passed every live call, and its own test refused it.
 
 Live calls are evidence, not proof. My hardest wrong version fails on about 1 call in 200, and 1,000 calls would miss it about once in 150 times. [docs/testing.md](docs/testing.md) lists all tests, including the bugs they found.
+
+---
 
 ## Build and run
 
@@ -214,7 +315,7 @@ $K status
 $K withdraw ID                                  # ID is the name that rollout prints
 ```
 
-`COMMAND` can be any program that reads the task on stdin and prints C code. To use Claude, run `demo/vm/brain.py` on your computer, with Claude Code installed. Then pass `--with 'curl -sf --data-binary @- http://10.0.2.2:8902/'`.
+`COMMAND` can be any program that reads the task on stdin and prints C code. To use an AI model, run `demo/vm/brain.py` on your computer. It needs the Claude Code CLI. Then pass `--with 'curl -sf --data-binary @- http://10.0.2.2:8902/'`.
 
 To keep judging in the background, start `watch` as a service:
 
@@ -224,6 +325,8 @@ sudo systemd-run --unit kinship-watch --collect --property=Restart=on-failure \
 ```
 
 An improvement belongs to one copy of a file. After `spread`, `status` lists two for git, because Ubuntu has it at two paths. In a small family, the first rollout step uses the smallest percentage that reaches one VM. That is why the output can say 75% instead of 5%.
+
+---
 
 ## Limits
 
@@ -236,6 +339,8 @@ An improvement belongs to one copy of a file. After `spread`, `status` lists two
 
 [docs/limits.md](docs/limits.md) has the complete list.
 
+---
+
 ## Repository layout
 
 | Folder | Contents |
@@ -245,24 +350,53 @@ An improvement belongs to one copy of a file. After `spread`, `status` lists two
 | `twin/` | Replays one call with the old and the new code, and compares them |
 | `functions/` | For each function: its card, the original source, its own test, and correct and wrong versions |
 | `demo/` | The demo, the three workloads, the load test, the measurements, and the scripts for the VM |
-| `docs/` | [How it works](docs/how-it-works.md), [results](docs/results.md), [testing](docs/testing.md), [limits](docs/limits.md) |
+| `assets/` | The diagrams |
+| `docs/` | [The problem](docs/the-problem.md), [the changes to virtax](docs/virtax-changes.md), [how it works](docs/how-it-works.md), [results](docs/results.md), [testing](docs/testing.md), [limits](docs/limits.md) |
 
-Kinship also needs about 2,300 added lines in virtax itself, two fifths of them tests. They are on the branch `kinship` of [my fork](https://github.com/prawesh-12/virtax). That branch starts at v0.1.23, the release that I tested. [See all changes](https://github.com/prawesh-12/virtax/compare/v0.1.23...kinship).
+The changes to virtax itself are in [my fork](https://github.com/prawesh-12/virtax), on the branch `kinship`. That branch starts at v0.1.23, the release that I tested. [What I changed in virtax](docs/virtax-changes.md) explains them.
 
-## How this was made
+---
 
-I built Kinship with Claude. Before 22 December 2026, while planning, I wrote the two operations of the kernel module with their tests, the rules in `plan/`, first versions of the changes to the worker and the vmm, `tool/guest/atlas.c`, `flat.ld`, and a prototype of the twin in C (`twin/lab/`). Everything else came later.
+## How I built this
 
-Claude Opus 5.6 wrote each `versions/ai.c` through `kinship propose`. The task text contains the original source and the card, and some cards include hints on how to make the function faster. I have clarified the task text since then, and its rules are the same. I wrote `versions/good.c` and the wrong versions by hand, with Claude's help.
+### The idea
+
+Thousands of VMs that start from one snapshot share the same memory. So one faster function in that memory should speed up all of them, while they work. That is my idea. I explored it step by step, and used Claude as a tool to build it.
+
+- **I looked for the right base.** I tried parts of the idea with plain KVM. Virtax made it practical, because it already keeps VM memory in shared layers.
+- **I looked for a gain that matters.** I began with two checksum functions of zlib. They became three times as fast, but a real job hardly notices that. So I built three realistic workloads, and their profiles led me to git's SHA-1.
+- **I tried to break it.** I built wrong versions on purpose to see whether Kinship catches them, and ran load tests until something failed. [Testing](docs/testing.md) lists the bugs that I found and fixed.
+
+### What is new
+
+I built some parts while I explored the idea, before 22 December 2026. Everything else is new since then:
+
+| Part | Before 22 December 2026 | Built since then |
+|---|---|---|
+| Kernel module | `insert` and `take_out`, with seven tests | Moved to virtax v0.1.23, and used on running VMs for the first time |
+| Worker | A draft with five tests, never run | The working version, with 14 tests. Withdrawals no longer wait for a slow disk or a full pool |
+| VMM | A draft, never run on a VM | The working version. It stops a VM through a breakpoint in the memory page |
+| Rules in `plan/` | The first version, with 13 tests | Doors that are safe to remove, doors at the calls to a function, and a new name for each door |
+| Twin | A prototype in C (`twin/lab/`) | The twin in Rust, with speed measurements |
+| Guest files | `tool/guest/atlas.c` and `flat.ld` | |
+| Everything else | | The `kinship` command, all functions in `functions/`, the workloads, the demo, the load tests, the test with two servers, the measurements, and the documentation |
+
+### Where AI is part of the product
+
+`kinship propose` asks an AI model for faster code. The model built each `versions/ai.c` from the original source and the card, and some cards contain hints. I built `versions/good.c` and the wrong versions with Claude, to compare against and to test the judge.
+
+---
 
 ## Related work
 
 - [libpulp](https://github.com/SUSE/libpulp) and [Linux live patching](https://docs.kernel.org/livepatch/livepatch.html) change one running program, or one kernel.
 - [WFPATCH](https://www.usenix.org/system/files/osdi20-rommel.pdf) changes a running program without stopping all its threads.
 - [pMVX](https://xiaoguang.wang/files/agenticos26-pmvx.pdf) runs versions of a program side by side.
-- [SuperCoder](https://arxiv.org/abs/2505.11480) has models write faster assembly.
+- [SuperCoder](https://arxiv.org/abs/2505.11480) has models generate faster assembly.
 
 Kinship differs in two ways. One change reaches a whole family of VMs through the memory they share, and every change is tested on copies of a live VM.
+
+---
 
 ## Licences
 

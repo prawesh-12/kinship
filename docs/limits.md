@@ -8,7 +8,7 @@
 
 ## Which functions
 
-- The function must start with `endbr64`, or all calls to it that Kinship should redirect must be plain `call` instructions within one page.
+- The function must start with `endbr64`, or the calls to it must be plain `call` or `jmp` instructions. A call that crosses a page boundary cannot be redirected.
 - The function must do the same thing when it is called again with the same input.
 - It must return an integer or nothing. Floating-point functions are not supported.
 - A function without a name is identified by its offset, so its card is valid for one build of the file. Another build needs its own card.
@@ -32,7 +32,7 @@ There is no larger place for the code. It must be in memory that every program w
 
 ## What Kinship does not speed up
 
-- About half of an agent's CPU time and a third of the data family's goes to the Python interpreter, spread over hundreds of functions.
+- At least a quarter of an agent's CPU time and a fifth of the data family's goes to the Python interpreter, spread over many functions.
 - Kinship has nothing to do with the AI model itself. It does not touch GPU code or tokenizers.
 - libcrypto uses 0.1% of the agents' time and already has fast code.
 
