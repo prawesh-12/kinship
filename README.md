@@ -181,7 +181,7 @@ The tool only reads family machines. It changes them through records that the wo
 
 ## Build and run
 
-You need Ubuntu 26.04 on x86-64 with KVM, 6 GB of free memory and 60 GB of disk. The host module is loaded in a VM only. On your own computer:
+You need Linux on x86-64 with KVM and QEMU, 8 GB of free memory and 60 GB of disk. The host module is loaded in a VM only. On your own computer:
 
 ```bash
 # Put this repository at virtax/kinship, on the branch with our changes. The path must have no spaces.

@@ -14,6 +14,15 @@ LAB_DIR="$HOME/virtax-one"
 outside="$(ip -json route show default | jq -r '.[0].dev')"
 address="$(ip -json -4 address show dev "$outside" | jq -r '.[0].addr_info[0].local')"
 
+# Three families and a build do not fit into 8 GB at every moment.
+if [ ! -f /swap ]; then
+    sudo fallocate -l 4G /swap
+    sudo chmod 600 /swap
+    sudo mkswap /swap > /dev/null
+    sudo swapon /swap
+    echo "/swap none swap sw 0 0" | sudo tee -a /etc/fstab > /dev/null
+fi
+
 mkdir -p "$LAB_DIR"
 cd "$LAB_DIR"
 

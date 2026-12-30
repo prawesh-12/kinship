@@ -6,7 +6,7 @@
 #   LAB     Directory for VM files (default: ~/kinship/vm)
 #   CPUS    Number of vCPUs (default: 6)
 #   MEMORY  RAM size (default: 8G)
-#   DISK    Disk size on the first run (default: 50G)
+#   DISK    Disk size on the first run (default: 80G; the file grows only as it is used)
 #   PORT    Port on this computer that leads to the VM's SSH (default: 2222)
 #   LAN     listen or connect: a second network card, on a cable to the VM with the other word (default: none)
 
@@ -16,7 +16,7 @@ VM_DIR="${LAB:-$HOME/kinship/vm}"
 IMAGE_NAME="ubuntu-26.04-server-cloudimg-amd64.img"
 IMAGE_URL="https://cloud-images.ubuntu.com/releases/26.04/release/${IMAGE_NAME}"
 DISK_FILE="disk.qcow2"
-DISK_SIZE="${DISK:-50G}"
+DISK_SIZE="${DISK:-80G}"
 PID_FILE="pid"
 SSH_PORT="${PORT:-2222}"
 SEED_PORT="$((SSH_PORT + 6679))"

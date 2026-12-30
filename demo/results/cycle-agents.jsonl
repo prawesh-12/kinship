@@ -1,0 +1,19 @@
+{"function":null,"result":"at_374dc0, at_34f0, at_374dc0, _PyEval_EvalFrameDefault","round":1,"stage":"top"}
+{"function":"at_374dc0","result":"accepted: /var/lib/kinship/tries/at_374dc0/74","round":1,"stage":"propose"}
+{"function":"at_374dc0","result":"at_374dc0-1 is at 100","round":1,"stage":"rollout"}
+{"function":"at_374dc0","result":"/usr/bin/git in the family mch_0e1fea6ec7d1a108a91c.18f5e336f6292539: at_374dc0-2 is at 100","round":1,"stage":"spread"}
+{"function":"at_374dc0","result":"/usr/lib/git-core/git in the family mch_552f22c6c0a300dbf083.18f5e32a5735b56f: left out: no program there uses a /usr/lib/git-core/git","round":1,"stage":"spread"}
+{"function":"at_374dc0","result":"/usr/bin/git in the family mch_84ad9b98e8c5101b8bc3.18f5e3137da7072b: at_374dc0-3 is at 100","round":1,"stage":"spread"}
+{"function":"at_374dc0","result":"/usr/lib/git-core/git in the family mch_84ad9b98e8c5101b8bc3.18f5e3137da7072b: at_374dc0-4 is at 100","round":1,"stage":"spread"}
+{"function":null,"result":"at_34f0, at_374dc0","round":2,"stage":"top"}
+{"function":"at_34f0","result":"accepted: /var/lib/kinship/tries/at_34f0/6","round":2,"stage":"propose"}
+{"function":"at_34f0","result":"at_34f0-1 is at 100","round":2,"stage":"rollout"}
+{"function":"at_34f0","result":"/usr/lib/x86_64-linux-gnu/libz.so.1 in the family mch_552f22c6c0a300dbf083.18f5e32a5735b56f: at_34f0-2 is at 100","round":2,"stage":"spread"}
+{"function":"at_34f0","result":"/usr/lib/x86_64-linux-gnu/libz.so.1 in the family mch_84ad9b98e8c5101b8bc3.18f5e3137da7072b: at_34f0-3 is at 100","round":2,"stage":"spread"}
+{"accepted":true,"by":"watch","calls":300,"id":"at_34f0-1","what":"judged","when":"2026-12-30T02:18:47Z"}
+{"accepted":true,"by":"watch","calls":300,"id":"at_374dc0-1","what":"judged","when":"2026-12-30T02:19:12Z"}
+{"accepted":true,"by":"watch","calls":300,"id":"at_374dc0-2","what":"judged","when":"2026-12-30T02:19:37Z"}
+{"accepted":true,"by":"watch","calls":300,"id":"at_34f0-2","what":"judged","when":"2026-12-30T02:20:16Z"}
+{"accepted":true,"by":"watch","calls":300,"id":"at_34f0-3","what":"judged","when":"2026-12-30T02:20:41Z"}
+{"accepted":true,"by":"watch","calls":300,"id":"at_374dc0-3","what":"judged","when":"2026-12-30T02:21:07Z"}
+{"accepted":true,"by":"watch","calls":300,"id":"at_374dc0-4","what":"judged","when":"2026-12-30T02:21:28Z"}
