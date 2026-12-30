@@ -8,7 +8,7 @@
 #   demo.sh [--auto] [--model]    (--auto: no stops, and it fails when a part does not show what it should)
 #
 # Optional env vars:
-#   AWAKE  How many of the agents' machines run (default: 3, all others sleep)
+#   AWAKE  How many of the agents' machines run (default: 2, all others sleep. 3 fit into 8 GB only while they are new)
 
 set -euo pipefail
 
@@ -24,7 +24,7 @@ for word in "$@"; do
         *) fail "usage: demo.sh [--auto] [--model]" ;;
     esac
 done
-AWAKE="${AWAKE:-3}"
+AWAKE="${AWAKE:-2}"
 GIT="$DEMO/../functions/git/at_374dc0"
 CARD="$GIT/card.json"
 work="$(mktemp -d)"
@@ -74,6 +74,8 @@ for name in "${others[@]}"; do in_family "$name" only 0; done
 export KINSHIP_FAMILY=agent
 # After an hour a machine has filled all its memory with files it once read. One that wakes takes only what it touches.
 only 0
+# virtax hears every ten seconds how much memory a server has.
+sleep 11
 only "$AWAKE"
 sleep 3
 declare -A before
