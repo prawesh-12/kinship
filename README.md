@@ -88,7 +88,7 @@ flowchart TB
 
 ## What we changed in virtax
 
-The branch has v0.1.23 merged, and these changes on top of it: about 2,000 lines, two fifths of them tests.
+The branch has v0.1.23 merged, and these changes on top of it: about 2,100 lines, two fifths of them tests.
 
 | Part | Files | What |
 |---|---|---|
