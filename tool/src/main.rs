@@ -17,9 +17,9 @@ use kinship::whereis;
 use kinship_plan::record::Record;
 
 #[derive(Parser)]
-#[command(name = "kinship", about = "Live function optimization for virtax VM families")]
+#[command(name = "kinship", about = "Speed up a hot library function in a whole family of running virtax VMs, without a restart")]
 struct Cli {
-    /// Emit machine-readable JSON on stdout
+    /// Print the result as JSON
     #[arg(long, global = true)]
     json: bool,
 
@@ -29,226 +29,287 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// List machines held on this worker with their memory chain and VMM socket
+    /// List the family machines on this server, with their memory layers and vmm sockets
     Machines,
 
-    /// List or remove temporary kinship scout forks
+    /// List leftover scouts (the temporary forks used for testing), or remove them
     Scouts {
+        /// Remove all scouts and their temporary points
         #[arg(long)]
         remove: bool,
     },
 
-    /// Locate a function's physical entry page, free room page, and shared parent layer
+    /// Show where a function is in memory, and where new code for it would go
     Where {
+        /// The function's card (card.json)
         card: PathBuf,
-        /// Look into this family machine (it is only read)
+        /// Inspect this family machine. It is only read
         #[arg(long)]
         machine: Option<String>,
-        /// Ask this scout again which page holds what, instead of using the kept answer
+        /// Ask this scout for the page map again, instead of using the cached answer
         #[arg(long)]
         scout: Option<String>,
     },
 
-    /// Build the two shared layers and write a record for the worker to deliver
+    /// Put one compiled version into use. `rollout` does this step by step and is safer
     Apply {
+        /// The function's card (card.json)
         card: PathBuf,
+        /// The compiled version (new.bin)
         code_bin: PathBuf,
+        /// Percentage of the machines that get it
         #[arg(long, default_value_t = 100)]
         share: u8,
+        /// The improvement that this version replaces. Defaults to the active one of the same function
         #[arg(long)]
         replaces: Option<String>,
+        /// Name of the author for the record
         #[arg(long, default_value = "manual")]
         author: String,
+        /// The verdict that accepted this code, from `judge --verdict`
         #[arg(long)]
         verdict: Option<PathBuf>,
+        /// Apply without a verdict. For tests only
         #[arg(long)]
         unjudged: bool,
     },
 
-    /// Show what every relative actually has (by reading guest memory bytes)
+    /// Show which machines have which improvement, read from each machine's memory
     Status {
+        /// Show only this improvement
         id: Option<String>,
+        /// Also repair machines whose own copy of a page hides an improvement
         #[arg(long)]
         fix: bool,
     },
 
-    /// Change the rollout share (0-100) of an improvement
-    Share { id: String, share: u8 },
+    /// Change the percentage of machines that have an improvement
+    Share {
+        /// The improvement, such as at_374dc0-1
+        id: String,
+        /// Percentage from 0 to 100
+        share: u8,
+    },
 
-    /// Withdraw an improvement (share 0) and everything resting on it
-    Withdraw { id: String },
+    /// Take back an improvement, and every improvement that rests on it
+    Withdraw {
+        /// The improvement, such as at_374dc0-1
+        id: String,
+    },
 
-    /// Capture live calls from a scout (optionally checking or saving call files)
+    /// Stop a scout at live calls of a function, to test capturing or to save the calls
     Capture {
+        /// The function's card (card.json)
         card: PathBuf,
+        /// Number of calls to stop at
         #[arg(long, default_value_t = 100)]
         calls: usize,
-        /// Only stop and let go, which is all it does without --keep
+        /// Only stop and resume. This is the default without --keep
         #[arg(long, conflicts_with = "keep")]
         check: bool,
-        /// Save each call with the memory it touched, for judge --saved
+        /// Save each call with the memory it used, for `judge --saved`
         #[arg(long)]
         keep: bool,
         #[command(flatten)]
         origin: OriginArgs,
+        /// Number of calls to let pass first
         #[arg(long, default_value_t = 0)]
         skip: usize,
     },
 
-    /// Judge candidate binary(ies) against the original on live scout calls
+    /// Compare compiled versions with the original on live calls
     Judge {
+        /// The function's card (card.json)
         card: PathBuf,
+        /// Compiled versions (new.bin). Without any, the original is compared with itself
         code_bins: Vec<PathBuf>,
+        /// Number of calls to judge
         #[arg(long, default_value_t = 300)]
         calls: usize,
-        /// Judge the calls that capture --keep saved, without a scout. apply takes no such verdict
+        /// Use the calls saved by `capture --keep` instead of a scout. `apply` does not accept such a verdict
         #[arg(long)]
         saved: bool,
         #[command(flatten)]
         origin: OriginArgs,
+        /// Number of calls to let pass first
         #[arg(long, default_value_t = 0)]
         skip: usize,
-        /// Write the verdict of the one version judged to this file, for apply --verdict
+        /// Write the verdict to this file, for `apply --verdict`. Works with one version only
         #[arg(long)]
         verdict: Option<PathBuf>,
     },
 
-    /// Check whether a candidate C file has a valid form to patch into a shared library
+    /// Compile a version and check that it is safe to insert into the library
     Gate {
+        /// The function's card (card.json)
         card: PathBuf,
+        /// The C source of the version
         new_c: PathBuf,
+        /// Folder for new.bin and gate.json
         #[arg(short, long)]
         out: PathBuf,
+        /// Maximum size in bytes
         #[arg(long, default_value_t = 4096)]
         room: usize,
+        /// CPU features that the version may use, by their names in /proc/cpuinfo
         #[arg(long)]
         cpu_flags: Option<String>,
     },
 
-    /// Run the proposer loop: task -> command -> gate -> live judge
+    /// Ask a command, such as an AI model, for faster versions until one passes every check
     Propose {
+        /// The function's card (card.json)
         card: PathBuf,
+        /// Command that reads the task on stdin and writes C code to stdout
         #[arg(long)]
         with: String,
+        /// Maximum number of versions to ask for
         #[arg(long, default_value_t = 8)]
         tries: usize,
+        /// Number of live calls to judge each version on
         #[arg(long, default_value_t = 300)]
         calls: usize,
-        /// Go on after the first accepted version, and take the fastest
+        /// Continue after the first accepted version and keep the fastest one
         #[arg(long)]
         best: bool,
-        /// The most bytes a version may have: the library's other functions need room too
+        /// Maximum size of a version in bytes. Other functions of the library need space too
         #[arg(long, default_value_t = 4096)]
         room: usize,
-        /// Go on from the last tries of an earlier command
+        /// Continue from the last tries of an earlier command
         #[arg(long)]
         go_on: bool,
-        /// Who writes the versions, such as a model's name; the command when not given
+        /// Who writes the versions, such as the name of a model. Defaults to the command
         #[arg(long)]
         author: Option<String>,
     },
 
-    /// Gradually roll out an accepted try directory across steps (default: 5,25,100)
+    /// Give an accepted version to 5, 25, then 100% of the machines, with checks at every step
     Rollout {
+        /// The function's card (card.json)
         card: PathBuf,
+        /// The folder of the accepted version, as printed by `propose`
         dir: PathBuf,
+        /// Percentages of the machines, in increasing order
         #[arg(long, default_value = "5,25,100")]
         steps: String,
+        /// Minutes to observe the machines after each step
         #[arg(long, default_value_t = 1)]
         minutes: u64,
+        /// Command to run inside every machine that has the version. It must exit with 0
         #[arg(long)]
         check: Option<String>,
+        /// Number of live calls to judge after each step
         #[arg(long, default_value_t = 300)]
         calls: usize,
-        /// Take code without a verdict: only to see that the rollout stops a wrong version
+        /// Accept code without a verdict. Used only to test that the rollout stops a wrong version
         #[arg(long)]
         unjudged: bool,
     },
 
-    /// Give an improvement to every other family here that has the same library, each after a live check of its own
+    /// Offer an improvement to every other family with the same library, after new checks on its own calls
     Spread {
+        /// The improvement, such as at_374dc0-1
         id: String,
+        /// Percentages of the machines, in increasing order
         #[arg(long, default_value = "5,25,100")]
         steps: String,
+        /// Minutes to observe the machines after each step
         #[arg(long, default_value_t = 1)]
         minutes: u64,
-        /// Run inside every machine that has it, while it is rolled out; must end with 0
+        /// Command to run inside every machine that has the version. It must exit with 0
         #[arg(long)]
         check: Option<String>,
+        /// Number of live calls to judge after each step
         #[arg(long, default_value_t = 300)]
         calls: usize,
     },
 
-    /// Continuously re-judge active improvements on fresh scouts and withdraw on difference
+    /// Keep judging active improvements on new calls, and withdraw one at the first difference
     Watch {
+        /// Watch only these improvements. Defaults to all active ones
         ids: Vec<String>,
+        /// Time between rounds, such as 30s or 10m
         #[arg(long, default_value = "10m")]
         every: String,
+        /// Number of live calls to judge per round
         #[arg(long, default_value_t = 300)]
         calls: usize,
+        /// Run one round and exit
         #[arg(long)]
         once: bool,
     },
 
-    /// Run the full loop: observe -> propose -> rollout
+    /// Run the whole loop: find the hottest function, propose, roll out, and check again
     Cycle {
+        /// Command that reads the task on stdin and writes C code to stdout
         #[arg(long)]
         with: String,
+        /// Maximum number of improvements to make
         #[arg(long, default_value_t = 1)]
         rounds: usize,
+        /// Ignore functions that use less than this fraction of the CPU time
         #[arg(long, default_value_t = 0.05)]
         min_share: f64,
+        /// Maximum number of versions to ask for, per function
         #[arg(long, default_value_t = 8)]
         tries: usize,
+        /// Number of live calls to judge each version on
         #[arg(long, default_value_t = 300)]
         calls: usize,
-        /// The most bytes a version may have: the library's other functions need room too
+        /// Maximum size of a version in bytes. Other functions of the library need space too
         #[arg(long, default_value_t = 4096)]
         room: usize,
+        /// Who writes the versions, such as the name of a model. Defaults to the command
         #[arg(long)]
         author: Option<String>,
-        /// Run inside every machine that has a new version, while it is rolled out; must end with 0
+        /// Command to run inside every machine that has the version. It must exit with 0
         #[arg(long)]
         check: Option<String>,
-        /// Offer each improvement to every other family here, too
+        /// Also offer each improvement to the other families
         #[arg(long)]
         spread: bool,
     },
 
-    /// Sample all relatives in a family and rank hot library functions
+    /// Show which functions use the most CPU time across a family
     Top {
+        /// How long to sample
         #[arg(long, default_value_t = 10)]
         seconds: u64,
+        /// Samples per second for each processor
         #[arg(long, default_value_t = 100)]
         rate: u64,
+        /// A memory layer of the family to profile. Defaults to the current family
         #[arg(long)]
         family: Option<String>,
-        /// Show what a function that is this many times as fast would free
+        /// Show how much time would be saved if a function were this many times as fast
         #[arg(long)]
         what_if: Option<f64>,
-        /// A line of its own for each program
+        /// Show a separate line for each program
         #[arg(long)]
         by_program: bool,
-        /// Begin a card for this line of the table
+        /// Write a draft card for this line of the table
         #[arg(long)]
         card: Option<usize>,
     },
 
-    /// Survey ELF shared libraries to estimate how many functions qualify
-    Survey { files: Vec<PathBuf> },
+    /// Estimate how many functions of a shared library could be improved
+    Survey {
+        /// Shared libraries (.so files)
+        files: Vec<PathBuf>,
+    },
 }
 
-/// Where the scout comes from: a fork of the family's point when nothing is given.
+/// Which scout to use. By default it is a new fork of the family's point.
 #[derive(clap::Args)]
 #[group(multiple = false)]
 struct OriginArgs {
-    /// Use this scout, and leave it there
+    /// Use this existing scout and do not remove it
     #[arg(long)]
     scout: Option<String>,
-    /// Fork this point
+    /// Fork this point (a virtax snapshot)
     #[arg(long)]
     of: Option<String>,
-    /// Fork this running relative as it is now
+    /// Fork this running family machine in its current state
     #[arg(long)]
     from: Option<String>,
 }
@@ -285,7 +346,7 @@ fn parse_steps(spec: &str) -> anyhow::Result<Vec<u8>> {
     Ok(steps)
 }
 
-/// The function's place for a new version of it, in the family that is worked on.
+/// Finds where a new version of the function would go in the current family.
 async fn place(
     control: &Control,
     card: &Card,
@@ -472,7 +533,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             output::show(json, &serde_json::json!({ "calls": stops.len(), "stops_ms": stops }), |_| {
                 format!("{} calls of {}   one stop: {middle:.1} ms in the middle, {longest:.1} ms at most", stops.len(), card.name)
             })?;
-            // Fewer than asked: the program stopped calling it.
+            // Fewer calls than requested, because the program stopped calling the function.
             Ok(if stops.len() == calls { output::EXIT_OK } else { output::EXIT_CANNOT_JUDGE })
         }
         Command::Judge { card, code_bins, calls, saved, origin, skip, verdict } => {
@@ -503,7 +564,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 }
                 lines.join("\n")
             })?;
-            // A refusal says more than "cannot be judged": it comes first.
+            // A refusal is a clearer result than "cannot be judged", so it decides the exit code.
             let codes: Vec<i32> = verdicts.iter().map(capture::Verdict::exit_code).collect();
             let worst = [output::EXIT_FAIL, output::EXIT_CANNOT_JUDGE].into_iter().find(|code| codes.contains(code));
             Ok(worst.unwrap_or(output::EXIT_OK))
@@ -659,7 +720,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
     }
 }
 
-/// Ctrl-C, or systemd's stop.
+/// Waits for Ctrl-C, or for the stop signal from systemd.
 async fn told_to_stop() {
     use tokio::signal::unix::{SignalKind, signal};
     let (Ok(mut interrupt), Ok(mut terminate)) =
@@ -676,7 +737,7 @@ async fn told_to_stop() {
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
-    // Dropping what runs is what removes its scouts.
+    // Dropping the running future also removes its scouts.
     let done = tokio::select! {
         done = run(cli) => done,
         () = told_to_stop() => {
