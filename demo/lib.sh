@@ -68,12 +68,18 @@ rate() {
 }
 
 # same_tasks MACHINE: the processor seconds that the same four tasks of an agent take, done twice, with the machine's own work paused.
+# Meanwhile the machine stays on one processor: they are not all equally fast, and on a slow one the tasks take twice as long.
 same_tasks() {
+    local pid socket
+    socket="$("$K" machines --json | jq -r --arg id "$1" '.[] | select(.id == $id) | .socket')"
+    pid="$(pgrep -o -f "$socket")"
+    sudo taskset -apc 0 "$pid" > /dev/null
     vx machine exec "$1" -- sh -c '
         touch /work/pause
         for i in $(seq 60); do [ /progress -nt /work/pause ] && break; sleep 1; done
         python3 /work/agent.py same 2
         rm -f /work/pause' | jq '[.[].processor_s] | add * 100 | round / 100'
+    sudo taskset -apc "0-$(($(nproc) - 1))" "$pid" > /dev/null
 }
 
 # state ID MACHINE: what the machine's memory has of the improvement.
