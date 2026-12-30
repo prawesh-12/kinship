@@ -149,12 +149,16 @@ pub async fn apply(
         .filter(|r| r.parent == place.parent)
         .cloned()
         .collect();
-    // The same code was given before, and withdrawn: its layers are here still.
-    let before = parent_records.iter().find(|one| {
-        let new_bin = improvement_dir(&one.id).join("new.bin");
-        one.function == place.function && one.share == 0 && fs::read(new_bin).is_ok_and(|code| code == new_code)
-    });
-    if let Some(before) = before.filter(|one| hides(&records, one).is_none()) {
+    let same: Vec<&Record> = parent_records
+        .iter()
+        .filter(|one| one.function == place.function)
+        .filter(|one| fs::read(improvement_dir(&one.id).join("new.bin")).is_ok_and(|code| code == new_code))
+        .collect();
+    if let Some(live) = same.iter().find(|one| one.share > 0) {
+        bail!("{} has this very code already, and is at share {}", live.id, live.share);
+    }
+    // It was given before, and withdrawn: its layers are here still.
+    if let Some(before) = same.first().copied().filter(|one| hides(&records, one).is_none()) {
         if let Some(raw) = verdict_raw {
             fs::write(improvement_dir(&before.id).join("verdict.json"), raw)?;
         }
