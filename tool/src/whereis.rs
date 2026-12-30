@@ -3,12 +3,13 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use kinship_plan::{door, plan};
 use kinship_plan::record::{Function as RecFunction, Record};
 use serde::Serialize;
-use virtax_host_module::Control;
+use virtax_host_module::{Control, NoSuchLayer};
 
 use crate::atlas;
 use crate::capture::is_door;
@@ -120,7 +121,30 @@ pub async fn of(control: &Control, card: &Card, records: &[Record], record: &Rec
     Err(last.with_context(|| format!("no running machine has {}", record.parent))?)
 }
 
+/// The worker merges a machine's own layers now and then, and its file says so a moment later: by the disk, up to half a
+/// minute. Until then the file names layers that are gone.
+const MERGE_IS_WRITTEN: Duration = Duration::from_secs(60);
+
 async fn find_in(
+    control: &Control,
+    card: &Card,
+    machine: &str,
+    records: &[Record],
+    replaces: Option<&str>,
+) -> anyhow::Result<Place> {
+    let until = Instant::now() + MERGE_IS_WRITTEN;
+    loop {
+        match look_in(control, card, machine, records, replaces).await {
+            Err(why) if why.is::<NoSuchLayer>() && Instant::now() < until => {
+                eprintln!("{machine}: its layers were merged just now, looking again");
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            done => return done,
+        }
+    }
+}
+
+async fn look_in(
     control: &Control,
     card: &Card,
     machine: &str,
@@ -294,6 +318,12 @@ mod tests {
     use kinship_plan::record::PageEdit;
 
     use super::*;
+
+    #[test]
+    fn a_layer_that_was_merged_away_is_known_under_what_we_say_about_it() {
+        let gone: Result<(), _> = Err(NoSuchLayer { layer: layers::layer_name("mch_1.18f6").unwrap() });
+        assert!(gone.with_context(|| "layer mch_1.18f6").unwrap_err().is::<NoSuchLayer>());
+    }
 
     #[test]
     fn a_file_read_from_an_improved_machine_is_brought_back_to_what_was_shipped() {
