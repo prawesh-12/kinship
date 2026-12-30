@@ -3,7 +3,7 @@
 turns. Run demo/vm/pin.sh on the computer first.
 
 Usage:
-  measure_work.py OUT agent|data [rounds]    (default: 5 rounds)
+  measure_work.py OUT agent|data [rounds]    (default: 8 rounds)
   measure_work.py OUT rl [rounds]            (default: 60 rounds)
 
 Each round is with, without, without, with. The two neighbours without say how much two readings of the same differ.
@@ -22,7 +22,9 @@ import sys
 import time
 
 DEMO = pathlib.Path(__file__).resolve().parent
-AT_ONCE = 3
+# Two whole machines at work are what fits into the lab's server beside the rest. Rollouts are small.
+AT_ONCE = 2
+ROLLOUTS_AT_ONCE = 3
 # The clock of processor time ticks every 0.01 s: a turn has to take some seconds.
 TIMES = {"agent": 3, "data": 20}
 
@@ -58,18 +60,18 @@ def many_rollouts(give, rounds):
     """Each round is with, without, without, with, of the same six rollouts."""
     from rollouts import these
     turns = []
-    these(range(6), AT_ONCE)
+    these(range(6), ROLLOUTS_AT_ONCE)
     try:
         for number in range(rounds):
             turn = {}
             for name, share in (("with", 100), ("without", 0), ("without again", 0), ("with again", 100)):
                 give(share)
-                turn[name] = [(task, processor) for _, task, _, processor in these(range(6), AT_ONCE)]
+                turn[name] = [(task, processor) for _, task, _, processor in these(range(6), ROLLOUTS_AT_ONCE)]
             turns.append(turn)
             print(f"round {number + 1}: { {name: round(sum(one[1] for one in each), 2) for name, each in turn.items()} }", flush=True)
     finally:
         give(100)
-    found = {"rounds": rounds, "rollouts": rounds * 24, "machines": AT_ONCE, "kinds": {}}
+    found = {"rounds": rounds, "rollouts": rounds * 24, "machines": ROLLOUTS_AT_ONCE, "kinds": {}}
     for kind, at in (("one rollout", 1), ("one rollout, by the clock", 0)):
         def total(turn, *names):
             return sum(one[at] for name in names for one in turn[name])
@@ -88,7 +90,7 @@ def main():
     if len(sys.argv) < 3 or sys.argv[2] not in ("agent", "data", "rl"):
         raise SystemExit(__doc__)
     out, work = pathlib.Path(sys.argv[1]), sys.argv[2]
-    rounds = int(sys.argv[3]) if len(sys.argv) > 3 else 60 if work == "rl" else 5
+    rounds = int(sys.argv[3]) if len(sys.argv) > 3 else 60 if work == "rl" else 8
     os.environ["KINSHIP_FAMILY"] = work
     for line in subprocess.check_output(["bash", "-c", ". ~/env; env -0"]).split(b"\0"):
         name, _, value = line.decode().partition("=")

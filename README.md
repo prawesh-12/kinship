@@ -110,7 +110,7 @@ This repository is the rest, and lies in the folder `kinship/` of that branch.
 
 Measured on 29 and 30 December 2026 in a VM with 6 processors, on a laptop (Intel i5-12450H). Machines inside a VM are slower than on a server.
 
-**Whole jobs** ([work.json](demo/results/work.json)). The same tasks on the same machines, with the improvements given and taken by turns: with, without, without, with. Five rounds, 3 machines at once, processor time. For RL, 60 short rounds.
+**Whole jobs** ([work.json](demo/results/work.json)). The same tasks on the same machines, with the improvements given and taken by turns: with, without, without, with. Eight rounds, 2 machines at once, processor time. For RL, 60 short rounds.
 
 | What | Before | After | More work, middle | Worst round | Best | Old against old |
 |---|---|---|---|---|---|---|
