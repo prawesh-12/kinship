@@ -45,8 +45,6 @@ fi
 # Create the parent boot disk from Ubuntu 26.04.
 boot_disk="$(vx disk from-image docker.io/library/ubuntu:26.04 --name "parent-boot-$$" --json | jq -r .id)"
 vx disk wait "$boot_disk"
-vx disk grow "$boot_disk" 4G || true
-vx disk wait "$boot_disk"
 
 # Start the parent machine running parent.sh and wait until it reports progress.
 if [ -n "$WORK" ]; then

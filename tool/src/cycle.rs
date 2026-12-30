@@ -36,9 +36,20 @@ pub fn all_cards() -> anyhow::Result<Vec<(PathBuf, Card)>> {
     Ok(cards)
 }
 
-/// The card for a line of `top`, of a library whose file may have a longer name than its card says.
+/// The card for a line of `top`. The library's file may have a longer name than its card says, and a program may lie on
+/// the disk twice, as git does: then the card is made out to the copy that is hot.
 fn card_for(line: &TopLine) -> anyhow::Result<Option<(PathBuf, Card)>> {
-    Ok(all_cards()?.into_iter().find(|(_, card)| Some(&card.name) == line.function.as_ref() && card.is_file(&line.file)))
+    let of_it = all_cards()?.into_iter().filter(|(_, card)| Some(&card.name) == line.function.as_ref());
+    let mut found = None;
+    for (path, card) in of_it {
+        if card.is_file(&line.file) {
+            return Ok(Some((path, card)));
+        }
+        if Path::new(&card.file).file_name() == Path::new(&line.file).file_name() {
+            found = Some((path, Card { file: line.file.clone(), ..card }));
+        }
+    }
+    Ok(found)
 }
 
 /// Up to `rounds` improvements, each of the function that is hottest by then, and offered to the other families too when
@@ -63,7 +74,8 @@ pub async fn cycle(
                 eprintln!("round {round}: {stage} {}: {result}", function.unwrap_or(""));
             }
         };
-        let report = observe::top(control, &observe::Asked { seconds: 10, rate: 100, family: None, by_program: false }).await?;
+        // Agents go from one kind of work to another within seconds.
+        let report = observe::top(control, &observe::Asked { seconds: 60, rate: 100, family: None, by_program: false }).await?;
         let hot: Vec<_> = report.lines.iter().filter(|line| line.share >= min_share && line.function.is_some()).collect();
         tell("top", None, &hot.iter().filter_map(|line| line.function.as_deref()).collect::<Vec<_>>().join(", "));
 
