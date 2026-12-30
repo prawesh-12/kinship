@@ -18,10 +18,17 @@ fail() {
 
 phase() { vx machine get "$1" --json | jq -r '[.. | .phase? // empty][0]'; }
 
+# virtax refuses while it still counts the memory of a machine that has just gone to sleep.
 wake() {
-    local id
+    local id why _
     for id in "$@"; do
-        [ "$(phase "$id")" = running ] || vx machine wake "$id" --wait > /dev/null 2>&1 || fail "$id does not wake"
+        why=""
+        for _ in $(seq 12); do
+            [ "$(phase "$id")" = running ] && continue 2
+            why="$(vx machine wake "$id" --wait 2>&1)" && continue 2
+            sleep 5
+        done
+        fail "$id does not wake: $why"
     done
 }
 
