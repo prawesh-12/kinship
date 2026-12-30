@@ -72,6 +72,8 @@ done
 in_family() { (KINSHIP_FAMILY=$1; . "$DEMO/lib.sh"; shift; "$@"); }
 for name in "${others[@]}"; do in_family "$name" only 0; done
 export KINSHIP_FAMILY=agent
+# After an hour a machine has filled all its memory with files it once read. One that wakes takes only what it touches.
+only 0
 only "$AWAKE"
 sleep 3
 declare -A before
