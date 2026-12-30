@@ -187,7 +187,7 @@ def memory():
     return {"shared_kib": pages * 4, "written_into_each_kib": pages * 4 * len(FORKS), "machines": len(FORKS)}
 
 
-JUDGEMENTS = 30
+JUDGEMENTS = {"adler32_z": 30, "crc32_z": 10}
 JUDGED_CALLS = 1000
 
 
@@ -206,11 +206,16 @@ def judge():
                 kinship("gate", card, source, "-o", pathlib.Path(made) / source.stem)
             bins = [pathlib.Path(made) / source.stem / "new.bin" for source in wrong]
             shown = {source.stem: [] for source in wrong}
-            for turn in range(JUDGEMENTS):
+            turn = 0
+            while len(shown[wrong[0].stem]) < JUDGEMENTS[function]:
+                turn += 1
                 verdicts = kinship("judge", card, *bins, "--from", FORKS[turn % 3], "--calls", JUDGED_CALLS, ok=(0, 1))
+                if not verdicts and turn < 3 * JUDGEMENTS[function]:
+                    print("no verdict: judged again", file=sys.stderr)
+                    continue
                 for source, verdict in zip(wrong, verdicts):
                     shown[source.stem].append(sorted(one["call"] for one in verdict["different"] + verdict["not_finished"]))
-                print(function, turn + 1, {name: len(calls[-1]) for name, calls in shown.items()}, file=sys.stderr, flush=True)
+                print(function, turn, {name: len(calls[-1]) for name, calls in shown.items()}, file=sys.stderr, flush=True)
             for name, all_of_them in shown.items():
                 first = [calls[0] if calls else None for calls in all_of_them]
                 caught = [one for one in first if one is not None]
@@ -218,7 +223,7 @@ def judge():
                 for calls in (100, 300, 1000):
                     windows = [(shows, at) for shows in all_of_them for at in range(0, JUDGED_CALLS, calls) if at + calls <= JUDGED_CALLS]
                     missed[f"{calls}_calls"] = [sum(not any(at <= one < at + calls for one in shows) for shows, at in windows), len(windows)]
-                found[f"{function} {name}"] = {"judgements": JUDGEMENTS, "calls_each": JUDGED_CALLS, "first_wrong_call": middle(caught) if caught else None,
+                found[f"{function} {name}"] = {"judgements": len(all_of_them), "calls_each": JUDGED_CALLS, "first_wrong_call": middle(caught) if caught else None,
                                                "wrong_calls": sum(map(len, all_of_them)), "missed_of": missed}
     return found
 
