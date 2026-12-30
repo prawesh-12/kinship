@@ -98,8 +98,10 @@ def delivery():
         took, back = [], []
         for _ in range(5):
             began = time.monotonic()
-            kinship("share", first, 0)
-            back.append(time.monotonic() - began)
+            said = subprocess.run([DEMO / "vm/k", "share", first, "0"], capture_output=True, text=True, check=True).stderr
+            # The command also waits for the disk to have the record. When that is slow, it says when the doors were closed.
+            closed = re.search(r"doors were closed after ([0-9.]+) s", said)
+            back.append(float(closed[1]) if closed else time.monotonic() - began)
             took.append(kinship("share", first, 100)["seconds"])
         found[count] = {"given_s": middle(took), "taken_s": middle(back)}
     kinship("share", second, 100)

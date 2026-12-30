@@ -12,11 +12,11 @@ All these machines run the same few libraries, and nobody can stop them to insta
 
 | Family | What each machine does, again and again | Same tasks, before and after |
 |---|---|---|
-| **AI agents** | `pip install`, `git clone`, `checkout` and `fsck`, unpacking archives, running a test suite. No network, and each fork in its own order | 8.90 to 7.60 s: **17.4% more work** |
-| **Data preparation** | web pages from `.warc.gz`, text out of the HTML, poor pages and duplicates dropped, `.jsonl.gz` written and read back | 3.93 to 3.77 s: **4.4% more work** |
-| **RL rollouts** | a new machine for each: clone, put in a change, run the tests, give the reward | 2.36 to 2.21 s: **7.0% more work** |
+| **AI agents** | `pip install`, `git clone`, `checkout` and `fsck`, unpacking archives, running a test suite. No network, and each fork in its own order | 8.83 to 7.47 s: **17.9% more work** |
+| **Data preparation** | web pages from `.warc.gz`, text out of the HTML, poor pages and duplicates dropped, `.jsonl.gz` written and read back | 3.88 to 3.75 s: **3.3% more work** |
+| **RL rollouts** | a new machine for each: clone, put in a change, run the tests, give the reward | 2.03 to 1.87 s: **8.7% more work** |
 
-`git clone` with its checks alone does 40% more. `pip install` gains nearly nothing (0.6%): its time goes to Python itself. These are whole tasks, processes and all, not a loop around one function. The old code against itself differs by 0.5% for the agents, 1.0% for the data and 1.1% for RL.
+`git clone` with its checks alone does 42% more. `pip install` gains nearly nothing (1.6%): its time goes to Python itself. These are whole tasks, processes and all, not a loop around one function. The old code against itself differs by 0.6% for the agents, 0.9% for the data and 1.4% for RL.
 
 What was replaced:
 
@@ -25,9 +25,9 @@ What was replaced:
 | `sha1_process` (`at_374dc0`) | git | 18% of the agents' time | 1.2 to 1.7 times | Claude, 2,432 bytes |
 | `inflate_fast` (`at_34f0`) | zlib | 7% of the agents', 5% of the data family's | 1.2 to 1.8 times | Claude, 1,392 bytes |
 | `longest_match` (`at_3340`) | zlib | 11% of the data family's | 1.1 to 1.2 times | Claude, 402 bytes |
-| `crc32_z`, `adler32_z` | zlib | under 1% of either | 2.4 and 3.1 times | Claude, 784 and 928 bytes |
+| `crc32_z`, `adler32_z` | zlib | under 1% of either | 3.2 and 3.0 times | Claude, 784 and 928 bytes |
 
-The last line is a warning we took to heart. We began with the two checksums, in a loop that does little else, and there each machine unzips 5.4 GB/s in place of 2.2. In real work nobody would notice. That is why `kinship top` looks first at what really runs ([agents](demo/results/top-agent.json), [data](demo/results/top-data.json)).
+`longest_match` is at the edge of what the tool gives out, 1.1 times: once it judged the same code at 1.06 and refused it. The last line is a warning we took to heart. We began with the two checksums, in a loop that does little else, and there each machine unzips 4.5 GB/s in place of 1.9. In real work nobody would notice. That is why `kinship top` looks first at what really runs ([agents](demo/results/top-agent.json), [data](demo/results/top-data.json)).
 
 ## Two ways to gain
 
@@ -114,15 +114,15 @@ Measured on 30 December 2026 in a VM with 6 processors, on a laptop (Intel i5-12
 
 | What | Before | After | More work, middle | Worst round | Best | Old against old |
 |---|---|---|---|---|---|---|
-| **Agents, whole job** | 8.90 s | 7.60 s | +17.4% | +14.5% | +19.8% | 0.5% |
-| `git clone`, `checkout`, `fsck` | 2.80 s | 2.00 s | +40.2% | +33.5% | +48.0% | 0.4% |
-| clone, and run the tests | 3.04 s | 2.60 s | +16.9% | +13.7% | +23.2% | 1.2% |
-| unpack archives | 0.55 s | 0.50 s | +9.7% | -1.9% | +18.0% | 2.7% |
-| `pip install` | 2.54 s | 2.51 s | +0.6% | -3.4% | +4.1% | 0.8% |
-| **Data, whole job** (20 shards) | 3.93 s | 3.77 s | +4.4% | +2.1% | +8.0% | 1.0% |
-| **One RL rollout** | 2.36 s | 2.21 s | +7.0% | | | 1.1% |
+| **Agents, whole job** | 8.83 s | 7.47 s | +17.9% | +8.3% | +24.8% | 0.6% |
+| `git clone`, `checkout`, `fsck` | 2.79 s | 1.96 s | +42.4% | +22.3% | +51.3% | 0.5% |
+| clone, and run the tests | 3.00 s | 2.56 s | +17.3% | +12.7% | +24.3% | 1.0% |
+| unpack archives | 0.54 s | 0.49 s | +8.3% | -18.5% | +19.1% | 3.7% |
+| `pip install` | 2.49 s | 2.46 s | +1.6% | -8.9% | +6.6% | 1.4% |
+| **Data, whole job** (20 shards) | 3.88 s | 3.75 s | +3.3% | -4.0% | +7.8% | 0.9% |
+| **One RL rollout** | 2.03 s | 1.87 s | +8.7% | | | 1.4% |
 
-A single rollout varies by more than the gain. So there are 1,440 of them, the same six in every turn, and the result is a range: the mean gain is 7.0% and lies between 5.0 and 8.8% with 95% certainty. The old code against itself gives a range that includes zero.
+A single rollout varies by more than the gain. So there are 1,440 of them, the same six in every turn, and the result is a range: the mean gain is 8.7% and lies between 7.3 and 10.1% with 95% certainty. The old code against itself gives a range that includes zero.
 
 `demo/measure_work.py` makes these numbers. We did not change the workloads after we saw them.
 
@@ -130,12 +130,12 @@ A single rollout varies by more than the gain. So there are 1,440 of them, the s
 
 | What | Number |
 |---|---|
-| From the record to the last of 10 running machines | 0.09 s, at worst 0.14 s |
-| Two improvements back again | 0.28 s, at worst 0.33 s |
-| The other way: 10 new forks of a new point | 0.99 s, at worst 1.16 s, and the old ones' work is lost |
-| Longest pause a program saw in 25 s | 14 ms with 96 changes, 4.5 ms without any |
-| What `top` costs while it runs, at 100 samples a second | 5% of what five busy machines unzip. Two readings without it differ by 1.1% |
-| Making a scout, stopping it once, and removing it | 0.36 s |
+| From the record to the last of 10 running machines | 0.09 s, at worst 0.15 s |
+| Two improvements back again | 1.60 s, at worst 2.60 s |
+| The other way: 10 new forks of a new point | 1.14 s, at worst 1.24 s, and the old ones' work is lost |
+| Longest pause a program saw in 25 s | 26 ms with 87 changes, 5.2 ms without any |
+| What `top` costs while it runs, at 100 samples a second | 3% of what five busy machines unzip. Two readings without it differ by 1.1% |
+| Making a scout, stopping it once, and removing it | 0.48 s |
 | How long a scout stands still for one judged call | 40 ms |
 
 It costs 20 KB of memory for two functions together, not for each machine. That saves little: the gain is time, and that nothing restarts.
@@ -148,14 +148,14 @@ This picture is that same checksum loop. It shows the delivery, and not what a r
 
 ## How do we know it is right?
 
-- **Old against old: 0 of 19,000 calls differed.** Each judged call runs the original twice.
+- **Old against old: 0 of 32,500 calls differed.** Each judged call runs the original twice.
 - **Wrong versions are caught.** Three were made by hand. `wrong-late` and `wrong-tail` fell within 12 calls, every time. `wrong-final` is wrong in 149 of 30,000 calls, about 1 in 200. 300 calls missed it 17 times of 90. So all machines get a version only after 1,000 calls, which caught it in all 30 judgements. By the numbers they would miss it about once in 150 times. That is the reason to go on judging.
 - **One was given out on purpose.** We forced `wrong-final` past the judge to every machine. `watch` found it in its first round and took it back by itself. A rollout of another wrong one stopped at its first machine.
 - **Every way to come to an improvement was tried:** running, asleep, a new fork of the old point, a fork of an improved fork, after a restart of the worker, and the withdrawal in each case.
 - **After a crash of the server** (ours ran out of memory once, by our own tests) two layers were nowhere any more: no machine had them at that moment. The tool now makes such layers again from their record, which has every byte.
 - **Two servers:** in a cluster of two workers with one pool, a machine on the second got the improvement 0.1 s after the record was there, and lost it the same way. One that moved from server to server while it worked kept it. When we told the second server that its processor lacks AVX-512, and the code needs it, the worker took it out of every machine there. `demo/vm/two-servers.sh` builds that cluster.
-- **Load tests.** 30 minutes on each family, with machines put to sleep and woken in between: the agents' improvements given and taken 3,360 times, the data family's 7,047 times, the checksums' 8,342 times. No wrong result, no restart, and no door open for longer than 3.4 s after it was withdrawn.
-- **What these tests found, and we fixed:** a door that was not safe to take out (one crash after 974 removals), a withdrawal that waited a minute when the storage pool was full, one that waited 37 s for a slow disk, and the worst: our own tool, which mends machines that have their own copy of a page, once took a machine for such a one, wrote into it, and so hid later improvements from it.
+- **Load tests.** 30 minutes on each family, with machines put to sleep and woken in between: the agents' improvements given and taken 3,360 times, the data family's 7,047 times, the checksums' 8,342 times. On the final build both real families were loaded at the same time for ten more minutes, 1,458 changes with 28 sleeps. No wrong result, no restart, and no door open for longer than 9 s after it was withdrawn.
+- **What these tests found, and we fixed:** a door that was not safe to take out (one crash after 974 removals), a withdrawal that waited a minute when the storage pool was full, one that waited 37 s for a slow disk, and the worst: our own tool, which mends machines that have their own copy of a page, once took a machine for such a one, wrote into it, and so hid later improvements from it. The last one came with a nearly full disk: a door that was withdrawn and given again lay in the storage pool twice under one name, and a machine that had it could not fall asleep. Now a door has a new name each time it opens.
 - **The host module's own test** puts a layer in and takes it out 162,281 times under threads that read and write. None lost a write, or saw anything but the old byte or the new.
 - **Own checks:** git's SHA-1 was right on over 11 million random blocks and four published collisions, `inflate_fast` on 566,000 calls that wrote 1.35 GB, errors in the data among them. A SHA-1 that no longer sees attacks would pass every live call. It fails here.
 - **Outside of live calls,** a fuzzer ran Claude's two versions against zlib, with pages that cannot be read on both sides of the buffer: 2.3 and 4.5 million calls, all the same. It found nothing the judge had missed.
@@ -176,7 +176,7 @@ This picture is that same checksum loop. It shows the delivery, and not what a r
 - A program that writes to the library's file in place would write the door to its disk. Package managers write a new file instead.
 - Copies of a function that a compiler put into other functions stay as they are.
 - A twin has one processor. Mistakes that need two processors at the same data are not seen.
-- A withdrawal takes 0.1 to 0.2 s as a rule, and 3.4 s at worst in our load tests, when a machine was just falling asleep.
+- A withdrawal takes well under a second with a few machines. In our load tests the worst was 9 s, on a laptop whose disk was nearly full.
 - Records are files on one server. In a cluster `demo/share-records.sh` copies them to the others, and must run after each change. A machine that moves to a server without the records keeps what it has, and no withdrawal reaches it there.
 
 The tool only reads family machines. It changes them through records that the worker carries out, and through `Mend`, for a machine with its own copy of the page, which compares every old byte first. `demo/check-rule-10.sh` checks this in the source.

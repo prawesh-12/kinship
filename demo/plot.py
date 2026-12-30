@@ -127,7 +127,8 @@ def jobs(results, path):
              text(24, 58, "In percent. A dot is the middle, a line goes from the worst round to the best. For RL: the mean, and its 95% range.")]
     for tick in range(int(low), int(high) + 1, 5):
         parts.append(f'<line x1="{x(tick):.1f}" x2="{x(tick):.1f}" y1="{top - 16}" y2="{tall - 40}" stroke="{QUIET if tick == 0 else GRID}"/>')
-        parts.append(text(x(tick), tall - 18, f"{tick}%", 14, anchor="middle"))
+        if tick % (10 if high - low > 50 else 5) == 0:
+            parts.append(text(x(tick), tall - 18, f"{tick}%", 14, anchor="middle"))
     before = ""
     for place, (work, kind, found) in enumerate(rows):
         y = top + line * place + 8
