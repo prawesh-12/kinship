@@ -11,7 +11,7 @@ SPDX-License-Identifier = "PolyForm-Noncommercial-1.0.0 AND LicenseRef-Virtax-Sm
 
 # These link to nothing of virtax.
 [[annotations]]
-path = ["plan/**", "twin/**", "functions/**", "tool/guest/**", "tool/tests/fuzz/**", "README.md"]
+path = ["plan/**", "twin/**", "functions/**", "tool/guest/**", "tool/tests/fuzz/**", "README.md", "docs/**"]
 SPDX-FileCopyrightText = "2026 the Kinship authors"
 SPDX-License-Identifier = "Apache-2.0"
 
