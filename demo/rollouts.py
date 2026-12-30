@@ -53,7 +53,8 @@ def rollout(number):
         vx("machine", "remove", machine, "--disks", "all", check=False)
     if "right" not in said:
         raise RuntimeError(f"rollout {number}: {said.strip()}")
-    processor = sum(map(float, said.split()[-2:]))
+    # bash writes 1.:00 for 1.9996 s: it rounds up, and carries nothing over.
+    processor = sum(float(part.replace(".:00", ".999")) for part in said.split()[-2:])
     return made - began, done - made, time.monotonic() - done, processor
 
 
