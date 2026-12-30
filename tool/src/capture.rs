@@ -166,7 +166,7 @@ async fn each_stop(
 ) -> anyhow::Result<()> {
     let mut orders = scout.orders();
     let trap = Trap { page: arrival.page, offset: arrival.offset as u32 };
-    orders.catch(CatchRequest { trap: Some(trap) }).await.context("the scout cannot be stopped: is our vmm running")?;
+    orders.catch(CatchRequest { trap: Some(trap) }).await.context("the scout cannot be stopped: is the vmm of the kinship branch running")?;
     let start = Instant::now();
     let done = async {
         for number in 0.. {

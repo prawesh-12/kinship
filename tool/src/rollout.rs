@@ -18,7 +18,7 @@ use crate::status;
 use crate::whereis;
 
 /// Calls that a version is judged on before every machine gets it, with those of its first verdict. One that is wrong in
-/// 1 call of 330 or more is caught with 95% certainty. Our `wrong-final` is wrong in 1 of 190: 300 calls miss it once in
+/// 1 call of 330 or more is caught with 95% certainty. `wrong-final` is wrong in 1 of 190: 300 calls miss it once in
 /// 5 times, and 1,000 once in 200.
 const BEFORE_ALL: usize = 1000;
 

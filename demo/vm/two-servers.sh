@@ -1,10 +1,10 @@
 #!/bin/bash
 # Two small VMs that are one virtax cluster with two workers, for trying an improvement across servers. Runs on the
-# computer that has the lab VM, with that one powered off: both together need its memory. Our build comes from it, so
+# computer that has the lab VM, with that one powered off: both together need its memory. The build comes from it, so
 # fetch that first.
 #
 # Usage:
-#   two-servers.sh fetch    copies our build out of the running lab VM
+#   two-servers.sh fetch    copies the build out of the running lab VM
 #   two-servers.sh up       makes both VMs, a pool that both reach, and the cluster
 #   two-servers.sh a|b 'COMMAND'
 #   two-servers.sh down     powers both off
@@ -69,14 +69,14 @@ up() {
     sleep 20
     for side in a b; do
         until on "$side" true 2> /dev/null; do sleep 3; done
-        [ "$(on "$side" uname -r)" = "$kernel" ] || { echo "$side runs another Linux than our module is for" >&2; exit 1; }
+        [ "$(on "$side" uname -r)" = "$kernel" ] || { echo "$side runs another Linux than the module is for" >&2; exit 1; }
         # The second card, by its address: the cable between the two.
         on "$side" "printf 'network:\n  version: 2\n  ethernets:\n    lan:\n      match: { macaddress: \"52:54:00:4b:49:$([ "$side" = a ] && echo 01 || echo 02)\" }\n      set-name: lan0\n      addresses: [$([ "$side" = a ] && echo '10.77.0.1/24, 10.77.0.3/24' || echo 10.77.0.2/24)]\n' | sudo tee /etc/netplan/60-lan.yaml > /dev/null
             sudo chmod 600 /etc/netplan/60-lan.yaml; sudo netplan apply 2> /dev/null; sudo modprobe nvme-tcp"
     done
     pool
     cluster
-    ours
+    built
 }
 
 pool() {
@@ -160,7 +160,7 @@ P
     done
 }
 
-ours() {
+built() {
     for side in a b; do
         copy "$side" "$TWO"/build/{virtax-worker,virtax-vmm,virtax_host.ko,kinship,kinship-twin}
         on "$side" 'set -e
@@ -175,7 +175,7 @@ ours() {
 }
 
 case "${1:-}" in
-    fetch | up | start | pool | cluster | ours) "$1" ;;
+    fetch | up | start | pool | cluster | built) "$1" ;;
     a | b) on "$@" ;;
     down) for side in b a; do on "$side" sudo poweroff || true; done ;;
     *) echo "usage: $0 fetch|up|a COMMAND|b COMMAND|down" >&2; exit 2 ;;

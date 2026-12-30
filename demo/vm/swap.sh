@@ -1,16 +1,16 @@
 #!/bin/bash
-# Swap our built host module, worker, and vmm in place of the released ones (or back).
+# Swap the built host module, worker, and vmm in place of the released ones (or back).
 # All virtax machines must be hibernated or stopped before running this script.
 # Overwrites the DKMS-installed module file so DKMS AUTOINSTALL does not replace it.
 #
 # Usage:
-#   swap.sh ours|release
+#   swap.sh built|release
 
 set -euo pipefail
 
 action="${1:-}"
-if [ "$action" != "ours" ] && [ "$action" != "release" ]; then
-    echo "Usage: $0 ours|release" >&2
+if [ "$action" != "built" ] && [ "$action" != "release" ]; then
+    echo "Usage: $0 built|release" >&2
     exit 1
 fi
 
@@ -47,7 +47,7 @@ fi
 module_dest="$(cat "${BACKUP_DIR}/module-path")"
 
 case "$action" in
-    ours) from="target/release" module="$REPO_ROOT/target/release/virtax_host.ko" ;;
+    built) from="target/release" module="$REPO_ROOT/target/release/virtax_host.ko" ;;
     release) from="$BACKUP_DIR" module="${BACKUP_DIR}/module" ;;
 esac
 
@@ -56,14 +56,14 @@ if [[ "$(modinfo -F vermagic "$module")" != "$(uname -r) "* ]]; then
     exit 1
 fi
 
-# The module as it is to lie on the disk: our own is packed as the released one was.
+# The module as it is to lie on the disk: the built one is packed as the released one was.
 packed="$(mktemp)"
 trap 'rm -f "$packed"' EXIT
 case "$action:$module_dest" in
     release:*) cp "$module" "$packed" ;;
-    ours:*.ko.zst) zstd -q -f -19 "$module" -o "$packed" ;;
-    ours:*.ko.xz) xz -c --check=crc32 "$module" > "$packed" ;;
-    ours:*.ko) cp "$module" "$packed" ;;
+    built:*.ko.zst) zstd -q -f -19 "$module" -o "$packed" ;;
+    built:*.ko.xz) xz -c --check=crc32 "$module" > "$packed" ;;
+    built:*.ko) cp "$module" "$packed" ;;
     *)
         echo "Error: unsupported module path format: ${module_dest}" >&2
         exit 1

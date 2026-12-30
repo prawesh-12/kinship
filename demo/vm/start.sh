@@ -104,7 +104,7 @@ until_it_answers() {
 until_it_answers
 if [ ${#seed_args[@]} -gt 0 ]; then
     echo "It is new: its Linux is brought up to date and started again, about 2 minutes."
-    # Our host module is for one Linux. So the newest comes first, and none after it.
+    # The host module is for one Linux. So the newest comes first, and none after it.
     # cloud-init has done its work: at a restart it would find nobody who tells it who the VM is, and give it new keys.
     ssh -F ssh_config kin 'set -e
         sudo systemctl disable --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer 2> /dev/null

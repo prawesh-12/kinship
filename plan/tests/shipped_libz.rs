@@ -1,4 +1,4 @@
-//! The doors of the functions we have cards for, on the libz of this computer: each has a place that is safe to leave.
+//! The doors of the functions with cards, on the libz of this computer: each has a place that is safe to leave.
 use kinship_plan::door::{redirect, room, stones, with};
 
 /// Where a function begins in the library's file, as nm says it.

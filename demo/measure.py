@@ -204,7 +204,7 @@ def judge():
             card = FUNCTIONS / function / "card.json"
             wrong = sorted((FUNCTIONS / function / "versions").glob("wrong-*.c"))
             for source in wrong:
-                # Ours, so that what root writes there can be deleted.
+                # Owned by the user, so that what root writes there can be deleted.
                 (pathlib.Path(made) / source.stem).mkdir()
                 kinship("gate", card, source, "-o", pathlib.Path(made) / source.stem)
             bins = [pathlib.Path(made) / source.stem / "new.bin" for source in wrong]

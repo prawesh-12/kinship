@@ -340,7 +340,7 @@ pub fn own_check(card: &Path) -> Option<PathBuf> {
     Some(card.with_file_name("check.c")).filter(|file| file.is_file())
 }
 
-/// Builds the function's own check with the version's object file, and runs it: as nobody, when we are root, since the
+/// Builds the function's own check with the version's object file, and runs it: as nobody, when run by root, since the
 /// code runs outside of a twin here. It cannot ask Linux for anything, or it would not have come this far.
 fn run_own_check(check: &Path, obj: &Path, reasons: &mut Vec<String>) -> anyhow::Result<()> {
     let dir = Command::new("mktemp").args(["-d", "/tmp/kinship-check.XXXXXX"]).output()?;

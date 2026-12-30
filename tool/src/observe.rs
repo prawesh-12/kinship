@@ -230,7 +230,7 @@ pub async fn top(control: &Control, asked: &Asked<'_>) -> anyhow::Result<TopRepo
             *counts.entry(at).or_default() += count;
         }
     }
-    ensure!(answers > 0, "no processor answered: is our vmm running?");
+    ensure!(answers > 0, "no processor answered: is the vmm of the kinship branch running?");
 
     let mut of_page: BTreeMap<u64, &atlas::Line> = BTreeMap::new();
     let mut pids: BTreeMap<(u64, u64), u32> = BTreeMap::new();
