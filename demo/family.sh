@@ -10,6 +10,7 @@
 #
 # Optional env vars:
 #   MEMORY  RAM per machine (default: 512M, and 768M for a work)
+#   ON      The worker to make its machines on, where a cluster has several
 #   NAME    A name of its own for the family, so that there can be two of one work
 
 set -euo pipefail
@@ -54,6 +55,7 @@ else
 fi
 parent_id="$(vx machine create "$boot_disk" \
     --name "parent-$$" \
+    ${ON:+--on "$ON"} \
     --cpus 1 \
     --memory "$MEMORY" \
     --net "eth0=${net_id}" \
@@ -95,6 +97,7 @@ for i in $(seq "$FORK_COUNT"); do
     fork_id="$(vx machine create "$disk_copy" \
         --point "$point_id" \
         --name "fork-$$-${i}" \
+        ${ON:+--on "$ON"} \
         --net "eth0=${net_id}" \
         --wait \
         --json | jq -r .id)"

@@ -52,6 +52,14 @@ pub fn machines() -> anyhow::Result<BTreeMap<String, Region>> {
         .collect())
 }
 
+/// This server's name in the cluster.
+pub fn node() -> anyhow::Result<String> {
+    const STORAGE: &str = "/etc/virtax/storage.toml";
+    let raw = std::fs::read_to_string(STORAGE).with_context(|| format!("reading {STORAGE}"))?;
+    let name = raw.lines().find_map(|line| line.strip_prefix("node = \"")?.strip_suffix('"'));
+    Ok(name.with_context(|| format!("{STORAGE} names no node"))?.to_string())
+}
+
 /// Open a gRPC client to a VMM Unix domain socket.
 pub fn orders(socket: &Path) -> Orders {
     VmmClient::new(virtax_program::unix_channel(socket))

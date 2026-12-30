@@ -92,10 +92,11 @@ qemu-system-x86_64 \
     -pidfile "$PID_FILE" \
     -daemonize
 
-# Wait until SSH and cloud-init are ready.
+# Wait until SSH and cloud-init are ready. It has done its work then: at a restart it would find nobody who tells it who
+# the VM is, and give it new keys.
 for _ in $(seq 90); do
     if ssh -F ssh_config -o ConnectTimeout=3 kin \
-        'cloud-init status --wait > /dev/null; uname -r' 2>/dev/null; then
+        'cloud-init status --wait > /dev/null; sudo touch /etc/cloud/cloud-init.disabled; uname -r' 2>/dev/null; then
         echo "The VM is up: ssh -F ${VM_DIR}/ssh_config kin"
         exit 0
     fi

@@ -76,9 +76,6 @@ up() {
     done
     pool
     cluster
-    for side in a b; do
-        copy "$side" "$TWO"/build/{virtax-worker,virtax-vmm,virtax_host.ko,kinship,kinship-twin}
-    done
     ours
 }
 
@@ -106,7 +103,7 @@ cluster() {
     for side in a b; do on "$side" "cat >> .ssh/authorized_keys" < "$TWO/a.pub"; done
     on a "bash -s" <<P
 set -e
-for to in 10.77.0.1 10.77.0.2; do ssh -o StrictHostKeyChecking=accept-new ubuntu@\$to true; done
+for to in 10.77.0.1 10.77.0.2; do ssh -n -o StrictHostKeyChecking=accept-new ubuntu@\$to true; done
 mkdir -p virtax-one; cd virtax-one
 releases=https://storage.googleapis.com/virtax-releases
 curl -fsSL --retry 3 -o SHA256SUMS \$releases/releases/$VERSION/SHA256SUMS
@@ -119,6 +116,7 @@ cat > cluster.toml <<T
 url = "\$releases"
 version = "$VERSION"
 [cluster]
+addresses = "172.16.0.0/12"
 name_servers = ["1.1.1.1", "8.8.8.8"]
 [cluster.worker]
 outside = "\$outside"
@@ -137,22 +135,34 @@ at = "10.77.0.3"
 name = "worker-0"
 ssh = "ubuntu@10.77.0.1"
 at = "10.77.0.1"
+[worker.storage.target]
+host_nqn = "nqn.2014-08.org.nvmexpress:uuid:6b696e73-6869-7000-8000-0000000000a0"
+host_id = "6b696e73-6869-7000-8000-0000000000a0"
 [[worker]]
 name = "worker-1"
 ssh = "ubuntu@10.77.0.2"
 at = "10.77.0.2"
+[worker.storage.target]
+host_nqn = "nqn.2014-08.org.nvmexpress:uuid:6b696e73-6869-7000-8000-0000000000a1"
+host_id = "6b696e73-6869-7000-8000-0000000000a1"
 T
-./virtax-install up cluster.toml
+[ -f .virtax-state/api-key ] || ./virtax-install up cluster.toml < /dev/null
 curl -fsSL \$releases/install-vx.sh | VIRTAX_VERSION=$VERSION sh
 printf 'export VIRTAX_API=10.77.0.3 PATH=\$HOME/.local/bin:/usr/local/bin:\$PATH\nexport VIRTAX_API_KEY=%s\n' "\$(cat .virtax-state/api-key)" > ~/env
 scp -q ~/env ubuntu@10.77.0.2:env; scp -q ~/.local/bin/vx ubuntu@10.77.0.2:vx
-ssh ubuntu@10.77.0.2 'mkdir -p .local/bin && mv vx .local/bin/'
+ssh -n ubuntu@10.77.0.2 'mkdir -p .local/bin && mv vx .local/bin/'
 . ~/env; vx node list
 P
+    # The scripts, and where they look for the tool.
+    for side in a b; do
+        rsync -a --delete --mkpath --exclude .git -e "ssh -F $TWO/$side/ssh_config" "$HERE/../.." kin:virtax/kinship/
+        on "$side" 'mkdir -p virtax/target/release && ln -sf /usr/local/bin/kinship /usr/local/bin/kinship-twin virtax/target/release/'
+    done
 }
 
 ours() {
     for side in a b; do
+        copy "$side" "$TWO"/build/{virtax-worker,virtax-vmm,virtax_host.ko,kinship,kinship-twin}
         on "$side" 'set -e
             to=$(modinfo -n virtax_host)
             zstd -q -f virtax_host.ko -o packed

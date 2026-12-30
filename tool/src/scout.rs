@@ -110,9 +110,11 @@ pub async fn make(point: &str) -> anyhow::Result<Scout> {
 
     let copy = id_of(&vx::json(&["disk", "copy", boot_disk(&info)?, "--name", &name])?, "copied disk")?;
     let created = vx::bytes(&["disk", "wait", &copy]).and_then(|_| {
+        // Only this server's memory can be looked into.
+        let here = host::node()?;
         vx::json(&[
             "machine", "create", &copy, "--point", point, "--name", &name, "--net", &net, "--egress", "eth0=none",
-            "--wait",
+            "--on", &here, "--wait",
         ])
     });
     let machine = match created.and_then(|made| id_of(&made, "scout")) {

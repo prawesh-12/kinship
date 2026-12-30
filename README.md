@@ -152,6 +152,7 @@ This picture is that same checksum loop. It shows the delivery, and not what a r
 - **Wrong versions are caught.** Three were made by hand. Judged 10 times each on 300 calls, `wrong-late` and `wrong-tail` fell within 8 calls, every time. `wrong-final` is wrong in about 1 call of 100, and is the reason to go on judging: 9 of 10 judgements caught it, at about the 100th call, and **one did not**.
 - **One was given out on purpose.** We forced `wrong-final` past the judge to every machine. `watch` found it in its first round and took it back by itself. A rollout of another wrong one stopped at its first machine.
 - **Every way to come to an improvement was tried:** running, asleep, a new fork of the old point, a fork of an improved fork, after a restart of the worker, and the withdrawal in each case.
+- **Two servers:** in a cluster of two workers with one pool, a machine on the second got the improvement 0.1 s after the record was there, and lost it the same way. One that moved from server to server while it worked kept it. When we told the second server that its processor lacks AVX-512, and the code needs it, the worker took it out of every machine there. `demo/vm/two-servers.sh` builds that cluster.
 - **Load tests.** 30 minutes on each family, with machines put to sleep and woken in between: the agents' improvements given and taken 3,360 times, the data family's 7,047 times, the checksums' 8,342 times. No wrong result, no restart, and no door open for longer than 3.4 s after it was withdrawn.
 - **What these tests found, and we fixed:** a door that was not safe to take out (one crash after 974 removals), a withdrawal that waited a minute when the storage pool was full, one that waited 37 s for a slow disk, and the worst: our own tool, which mends machines that have their own copy of a page, once took a machine for such a one, wrote into it, and so hid later improvements from it.
 - **The host module's own test** puts a layer in and takes it out 162,281 times under threads that read and write. None lost a write, or saw anything but the old byte or the new.
@@ -175,7 +176,7 @@ This picture is that same checksum loop. It shows the delivery, and not what a r
 - Copies of a function that a compiler put into other functions stay as they are.
 - A twin has one processor. Mistakes that need two processors at the same data are not seen.
 - A withdrawal takes 0.1 to 0.2 s as a rule, and 3.4 s at worst in our load tests, when a machine was just falling asleep.
-- Records are files on one server. `demo/share-records.sh` copies them to a second one, which we have not tried.
+- Records are files on one server. In a cluster `demo/share-records.sh` copies them to the others, and must run after each change. A machine that moves to a server without the records keeps what it has, and no withdrawal reaches it there.
 
 The tool only reads family machines. It changes them through records that the worker carries out, and through `Mend`, for a machine with its own copy of the page, which compares every old byte first. `demo/check-rule-10.sh` checks this in the source.
 
