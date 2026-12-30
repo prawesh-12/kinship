@@ -249,7 +249,7 @@ impl Candidate {
 }
 
 pub fn is_door(edit: &PageEdit) -> bool {
-    edit.layer.ends_with(".door")
+    edit.layer.contains(".door")
 }
 
 /// Puts the original's bytes back wherever a door of the function at `place` is open: the old twin always runs the

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail, ensure};
+use kinship_plan::plan;
 use kinship_plan::record::{self, Record};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -162,7 +163,14 @@ pub async fn apply(
         if let Some(raw) = verdict_raw {
             fs::write(improvement_dir(&before.id).join("verdict.json"), raw)?;
         }
-        let again = Record { share: share.min(100), author: author.to_string(), ..before.clone() };
+        let mut now = records.clone();
+        let at = now.iter().position(|one| one.id == before.id).context("its record is gone")?;
+        if share > 0 {
+            for other in restore(control, &mut now, &before.id, true)?.into_iter().filter(|other| *other != at) {
+                record::keep(Path::new(RECORDS), &now[other])?;
+            }
+        }
+        let again = Record { share: share.min(100), author: author.to_string(), ..now[at].clone() };
         record::keep(Path::new(RECORDS), &again)?;
         let (has_it, running, seconds) = wait_settled(control, &again.id, Duration::from_secs(60))?;
         let Record { id, share, parent, order, rests_on, .. } = again;
@@ -270,29 +278,56 @@ fn hides<'a>(records: &'a [Record], record: &Record) -> Option<&'a Record> {
 }
 
 /// Makes the layers of `id` again that this server's module does not have, from what the record says of every byte. The
-/// pool drops a layer that no machine has, and a restart empties the module: then only the record is left.
-pub fn restore(control: &Control, records: &[Record], id: &str) -> anyhow::Result<()> {
-    let record = records.iter().find(|one| one.id == id).with_context(|| format!("unknown improvement id: {id}"))?;
+/// pool drops a layer that no machine has, and a restart empties the module: then only the record is left. A door that is
+/// made again gets a new name, and so does the one of `id` when it `opens`. Gives the records that changed, to be kept.
+fn restore(control: &Control, records: &mut [Record], id: &str, opens: bool) -> anyhow::Result<Vec<usize>> {
+    let record = records.iter().find(|one| one.id == id).with_context(|| format!("unknown improvement id: {id}"))?.clone();
     let machines = host::machines()?;
     let Some(relative) = machines.values().find(|region| region.under.contains(&record.parent)) else {
         // Nobody here needs them now, and there is nothing to make them over.
-        return Ok(());
+        return Ok(Vec::new());
     };
     let mut below: Vec<String> = relative.under.iter().filter(|layer| !layer.starts_with("kin-")).cloned().collect();
     below.truncate(below.iter().position(|layer| *layer == record.parent).map_or(0, |at| at + 1));
-    let mut lower: Vec<&Record> = records.iter().filter(|one| one.parent == record.parent && one.order <= record.order).collect();
-    lower.sort_by_key(|one| one.order);
-    for one in lower {
+    let mut lower: Vec<usize> =
+        (0..records.len()).filter(|at| records[*at].parent == record.parent && records[*at].order <= record.order).collect();
+    lower.sort_by_key(|at| records[*at].order);
+    let mut changed = Vec::new();
+    for at in lower {
         // Of a lower one, the code always, and the door where this one was made over it.
+        let one = &mut records[at];
         let has_door = one.id == record.id || record.rests_on.contains(&one.id);
-        for layer in one.layers.iter().take(if has_door { 2 } else { 1 }) {
-            if control.holds(&layers::layer_name(layer)?)?.is_err() {
-                let edits: Vec<_> = one.stones.iter().chain(&one.edits).filter(|edit| edit.layer == *layer).collect();
-                layers::build(control, record.size, &below, layer, &edits).with_context(|| format!("making {layer} again"))?;
-                eprintln!("{layer} was nowhere on this server, and is made again from its record");
+        for number in 0..if has_door { 2 } else { 1 } {
+            let old = one.layers[number].clone();
+            let is_gone = control.holds(&layers::layer_name(&old)?)?.is_err();
+            let is_door = number == 1;
+            if is_gone || (is_door && opens && one.id == record.id) {
+                let new = if is_door { plan::next_door(&old) } else { old.clone() };
+                for edit in one.edits.iter_mut().filter(|edit| edit.layer == old) {
+                    edit.layer.clone_from(&new);
+                }
+                one.layers[number].clone_from(&new);
+                let edits: Vec<_> = one.stones.iter().chain(&one.edits).filter(|edit| edit.layer == new).collect();
+                layers::build(control, record.size, &below, &new, &edits).with_context(|| format!("making {new}"))?;
+                if is_gone {
+                    eprintln!("{old} was nowhere on this server, and is made again from its record");
+                }
+                if is_door {
+                    changed.push(at);
+                }
             }
-            below.push(layer.clone());
+            below.push(one.layers[number].clone());
         }
+    }
+    Ok(changed)
+}
+
+/// Makes what is lost of `id`, which is given out, again. Without it the machines go on without the improvement.
+pub fn mend_layers(control: &Control, id: &str) -> anyhow::Result<()> {
+    let _lock = Lock::acquire(Duration::from_secs(60))?;
+    let mut records = load_all_records()?;
+    for at in restore(control, &mut records, id, false)? {
+        record::keep(Path::new(RECORDS), &records[at])?;
     }
     Ok(())
 }
@@ -310,8 +345,12 @@ pub async fn set_share(control: &Control, id: &str, share: u8) -> anyhow::Result
     if let Some(higher) = hides(&records, &records[at]) {
         bail!("{} was made while {id} was withdrawn, and hides it: apply the code of {id} again", higher.id);
     }
-    restore(control, &records, id)?;
+    let opens = records[at].share == 0;
+    let changed = restore(control, &mut records, id, opens)?;
     records[at].share = share.min(100);
+    for other in changed.into_iter().filter(|other| *other != at) {
+        record::keep(Path::new(RECORDS), &records[other])?;
+    }
     record::keep(Path::new(RECORDS), &records[at])?;
     let mut settled = wait_settled(control, id, Duration::from_secs(60))?;
     // A machine that wrote to such a page itself sees no layer there.

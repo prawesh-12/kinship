@@ -44,16 +44,16 @@ fn save(state: &BTreeMap<String, Watched>) -> anyhow::Result<()> {
 /// One round: every improvement that is given out, or those named, on a new scout of each family.
 /// 0: all were the same. 1: one was withdrawn. 3: one could not be judged.
 pub async fn once(control: &Control, ids: &[String], calls: usize, json: bool) -> anyhow::Result<i32> {
+    for record in apply::load_all_records()?.iter().filter(|one| one.share > 0 && (ids.is_empty() || ids.contains(&one.id))) {
+        // Without them the machines go on without the improvement, which is no reason to judge none.
+        if let Err(why) = apply::mend_layers(control, &record.id) {
+            eprintln!("{}: {why:#}", record.id);
+        }
+    }
     let records = apply::load_all_records()?;
     let mut by_parent: BTreeMap<&str, Vec<&Record>> = BTreeMap::new();
     for record in records.iter().filter(|one| one.share > 0 && (ids.is_empty() || ids.contains(&one.id))) {
         by_parent.entry(&record.parent).or_default().push(record);
-    }
-    for record in by_parent.values().flatten() {
-        // Without them the machines go on without the improvement, which is no reason to judge none.
-        if let Err(why) = apply::restore(control, &records, &record.id) {
-            eprintln!("{}: {why:#}", record.id);
-        }
     }
     let mut state = load();
     let mut codes = Vec::new();

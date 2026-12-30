@@ -84,8 +84,8 @@ layers_once() {
     for _ in $(seq 10); do
         chain="$("$K" machines --json | jq -c --arg machine "$2" '.[] | select(.id == $machine) | .chain')"
         jq -e --arg code "kin-$1.code" --arg door "kin-$1.door" '
-            ([.[] | select(. == $code)] | length) == 1 and ([.[] | select(. == $door)] | length) == 1
-              and index($door) > index($code)' <<< "$chain" > /dev/null && return
+            [.[] | select(. == $door or startswith($door + "."))] as $doors
+            | ([.[] | select(. == $code)] | length) == 1 and ($doors | length) == 1 and index($doors[0]) > index($code)' <<< "$chain" > /dev/null && return
         sleep 0.5
     done
     fail "$2 does not have the two layers of $1 once, the door above the code: $chain"

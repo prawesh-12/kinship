@@ -1,11 +1,13 @@
 //! Which shared layers a machine should have under it, given the improvements that are wanted.
 //!
 //! Layers are whole pages. So when two improvements change the same page, the higher one hides the lower one there.
-//! Four rules keep that safe:
+//! Five rules keep that safe:
 //! 1. Every layer is made over all the code layers below it, also those of withdrawn improvements ([`below`]).
 //! 2. A code layer never leaves a running machine: a thread may be inside it. Only the door is taken out.
 //! 3. Who has an improvement has all the code layers below it, too.
 //! 4. An improvement whose pages hold another one's door rests on it, and goes when that one goes ([`rests_on`]).
+//! 5. A door has a new name each time it opens: `x.door`, `x.door.2` and so on. Virtax uses the name of a layer once:
+//!    when nobody has a door any more the pool drops it, and one saved again under that name may lie there twice.
 
 /// One improvement: a better version of one function, for every machine that has `parent` under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +59,20 @@ pub fn needs<'a>(one: &'a Improvement, improvements: &'a [Improvement]) -> impl 
     lower.flat_map(|lower| lower.layers.split_last().map_or(&[][..], |(_, code)| code)).chain(&one.layers)
 }
 
+/// Whether `layer` is a door of `one`, now or from an earlier time.
+fn is_door_of(one: &Improvement, layer: &str) -> bool {
+    let id = one.layers.last().and_then(|door| door.rsplit_once(".door")).map(|(id, _)| id);
+    let rest = id.and_then(|id| layer.strip_prefix(id)).and_then(|rest| rest.strip_prefix(".door"));
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// The next name for a door of an improvement whose door is called `door` now.
+pub fn next_door(door: &str) -> String {
+    let (id, number) = door.rsplit_once(".door").unwrap_or((door, ""));
+    let number: u64 = number.trim_start_matches('.').parse().unwrap_or(1);
+    format!("{id}.door.{}", number + 1)
+}
+
 fn lay(
     under: &[String],
     improvements: &[Improvement],
@@ -71,7 +87,7 @@ fn lay(
             open.push(&one.id);
         }
     }
-    let ours = |layer: &String| improvements.iter().any(|one| one.layers.contains(layer));
+    let ours = |layer: &String| improvements.iter().any(|one| one.layers.contains(layer) || is_door_of(one, layer));
     let mut wanted = Vec::new();
     for layer in under.iter().filter(|layer| !ours(layer)) {
         wanted.push(layer.clone());
@@ -136,6 +152,20 @@ mod tests {
     #[test]
     fn a_new_fork_of_an_old_point_gets_the_layers_above_the_parent() {
         assert_eq!(wanted(&names(&["base", "point"]), "m1", &[faster(100)]), names(&["base", "code", "door", "point"]));
+    }
+
+    #[test]
+    fn a_door_from_an_earlier_time_goes_when_the_next_one_comes_and_with_a_withdrawal() {
+        assert_eq!(next_door("kin-a_1-1.door"), "kin-a_1-1.door.2");
+        assert_eq!(next_door("kin-a_1-1.door.9"), "kin-a_1-1.door.10");
+        let mut one = Improvement { layers: names(&["kin-a-1.code", "kin-a-1.door.2"]), ..faster(100) };
+        let slept = names(&["base", "kin-a-1.code", "kin-a-1.door", "own"]);
+        assert_eq!(wanted(&slept, "m", &[one.clone()]), names(&["base", "kin-a-1.code", "kin-a-1.door.2", "own"]));
+        one.share = 0;
+        assert_eq!(wanted(&slept, "m", &[one.clone()]), names(&["base", "kin-a-1.code", "own"]));
+        // Another improvement's name may begin the same.
+        let other = names(&["base", "kin-a-12.door", "own"]);
+        assert_eq!(wanted(&other, "m", &[one]), other);
     }
 
     #[test]
