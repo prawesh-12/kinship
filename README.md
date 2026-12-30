@@ -8,7 +8,7 @@
 
 Each session of a coding agent gets a machine of its own. [E2B](https://github.com/e2b-dev/runtime) runs one Firecracker microVM for each, and forks a live one into up to a hundred at a time. Those who train with reinforcement learning report far more: [one paper](https://arxiv.org/abs/2612.11230) quotes DeepSeek with over 380,000 sandboxes at once, and Kimi K3 with more than 50 million in all (the companies' own numbers). [FineWeb](https://arxiv.org/abs/2406.17557), a training set, was made from 96 crawls of the web.
 
-All these machines run the same few libraries, and nobody can stop them to install a faster one. A long agent session would lose its work. So we built three such workloads, and looked at where the time goes:
+All these machines run the same few libraries, and nobody can stop them to install a faster one. A long agent session would lose its work. So I built three such workloads, and looked at where the time goes:
 
 | Family | What each machine does, again and again | Same tasks, before and after |
 |---|---|---|
@@ -27,19 +27,19 @@ What was replaced:
 | `longest_match` (`at_3340`) | zlib | 11% of the data family's | 1.1 to 1.2 times | Claude, 402 bytes |
 | `crc32_z`, `adler32_z` | zlib | under 1% of either | 3.2 and 3.0 times | Claude, 784 and 928 bytes |
 
-`longest_match` is at the edge of what the tool gives out, 1.1 times: once it judged the same code at 1.06 and refused it. The last line is a warning we took to heart. We began with the two checksums, in a loop that does little else, and there each machine unzips 4.5 GB/s in place of 1.9. In real work nobody would notice. That is why `kinship top` looks first at what really runs ([agents](demo/results/top-agent.json), [data](demo/results/top-data.json)).
+`longest_match` is at the edge of what the tool gives out, 1.1 times: once it judged the same code at 1.06 and refused it. The last line is a warning I took to heart. I began with the two checksums, in a loop that does little else, and there each machine unzips 4.5 GB/s in place of 1.9. In real work nobody would notice. That is why `kinship top` looks first at what really runs ([agents](demo/results/top-agent.json), [data](demo/results/top-data.json)).
 
 ## Two ways to gain
 
 **A long session** (an agent at work for hours, a data job) gets the faster function in the middle of its work. No restart, no lost state. From the record to the last of 10 running machines it takes 0.09 s.
 
-**A short rollout** is over before anything could reach it. But it is born from the family's point, and has every improvement from birth. And `kinship spread ID` takes a version to every other family with the same build of the library: it is judged there anew, on that family's own calls, and a family where it fails, or gains nothing, is left out and told why. In our lab git's faster SHA-1 and `inflate_fast` went from the agents to the RL family. `inflate_fast` went to the data family, too, which has no git and was left out there.
+**A short rollout** is over before anything could reach it. But it is born from the family's point, and has every improvement from birth. And `kinship spread ID` takes a version to every other family with the same build of the library: it is judged there anew, on that family's own calls, and a family where it fails, or gains nothing, is left out and told why. In my lab git's faster SHA-1 and `inflate_fast` went from the agents to the RL family. `inflate_fast` went to the data family, too, which has no git and was left out there.
 
 ## What virtax makes possible
 
-Virtax keeps a machine's memory as a stack of layers, and all forks of a point share the lower ones. A layer put in just above the shared parent is under every relative at once: those that run, those asleep, and those not made yet. No agent of ours runs in the machines, and no program in them has to cooperate.
+Virtax keeps a machine's memory as a stack of layers, and all forks of a point share the lower ones. A layer put in just above the shared parent is under every relative at once: those that run, those asleep, and those not made yet. No agent of Kinship runs in the machines, and no program in them has to cooperate.
 
-Others let machines share the memory of a snapshot, too, and we tried parts of this with plain KVM. What helped here is that the layers are there already, in the host's own module, where one can go in *below* a running machine and come out again, and that a worker knows every machine's stack.
+Others let machines share the memory of a snapshot, too, and I tried parts of this with plain KVM. What helped here is that the layers are there already, in the host's own module, where one can go in *below* a running machine and come out again, and that a worker knows every machine's stack.
 
 ## How it works under the hood
 
@@ -54,7 +54,7 @@ flowchart TB
     end
     TWIN["twin<br/>small KVM machines that run one call"]
     REC[("records")]
-    subgraph virtax["virtax, with our changes"]
+    subgraph virtax["virtax, with my changes"]
         WORKER["virtax-worker"]
         VMM["virtax-vmm"]
         MOD["host module"]
@@ -69,16 +69,16 @@ flowchart TB
 
 **Putting a layer into a running machine.** The host module gets two new operations. `insert` puts a frozen layer into the stack below a running machine, right above a given one. `take_out` removes it. The module then drops the machine's mappings of just the pages that changed, so the next access finds the new page. The processor never sees half a page.
 
-**Finding the function.** The vmm says where each processor is, 100 times a second. That place in memory leads to a file and a function. Ubuntu removes the names of internal functions, and all the hot ones here were internal. So we take their borders from the table that every program has for unwinding its stack, and call them by their place: `at_374dc0` is git's SHA-1.
+**Finding the function.** The vmm says where each processor is, 100 times a second. That place in memory leads to a file and a function. Ubuntu removes the names of internal functions, and all the hot ones here were internal. So Kinship takes their borders from the table that every program has for unwinding its stack, and calls them by their place: `at_374dc0` is git's SHA-1.
 
-**The door.** We build two layers. The *code layer* has the last code page of the library, with the new function in the unused bytes behind the library's code. The *door layer* changes who runs it. The code goes in first. Only the door is ever taken out, since a thread may still be inside the new code. There are two kinds:
+**The door.** There are two layers. The *code layer* has the last code page of the library, with the new function in the unused bytes behind the library's code. The *door layer* changes who runs it. The code goes in first. Only the door is ever taken out, since a thread may still be inside the new code. There are two kinds:
 
-- *At the entry.* An exported function begins with `endbr64`, which does nothing there. It has four bytes, too few for a long jump. So it becomes a short one, to the filler right before the function, and the long jump is there. Where that filler is too short, we use one before another function, and put a stepping stone in it for good: a jump back into the original's body. Our first design had no stones. The load test crashed one machine after 974 removals, and that is how we learned it.
+- *At the entry.* An exported function begins with `endbr64`, which does nothing there. It has four bytes, too few for a long jump. So it becomes a short one, to the filler right before the function, and the long jump is there. Where that filler is too short, Kinship uses one before another function, and puts a stepping stone in it for good: a jump back into the original's body. My first design had no stones. The load test crashed one machine after 974 removals, and that is how I learned it.
 - *At the calls.* An internal function begins with real work. Here each `call` of it gets the new target: one number of four bytes, in one page.
 
-**Holding a live machine and its twins.** A *scout* is a fork with no way out to the network. A breakpoint in the scout's own copy of the function's page stops it there, in whichever process calls first: agents start a new `git` every second, each at another address. We take the registers, and run that one call three times in tiny KVM machines of our own: the original twice, then the new version. Their memory comes from the held scout page by page, when it is first used. Then we compare the result, the registers that must be kept, and every byte the program could see. The original against itself must never differ. If it does, or if a call cannot finish in a twin, the answer is "cannot be judged", which is not "accepted".
+**Holding a live machine and its twins.** A *scout* is a fork with no way out to the network. A breakpoint in the scout's own copy of the function's page stops it there, in whichever process calls first: agents start a new `git` every second, each at another address. Kinship takes the registers, and runs that one call three times in tiny KVM machines of its own: the original twice, then the new version. Their memory comes from the held scout page by page, when it is first used. Then it compares the result, the registers that must be kept, and every byte the program could see. The original against itself must never differ. If it does, or if a call cannot finish in a twin, the answer is "cannot be judged", which is not "accepted".
 
-**What live calls cannot show.** git's SHA-1 also looks for collision attacks. No live call has one, so a version that lost this would pass on every call we ever see. So a function may bring its own check, which each version must pass first. git's has the four published collisions and random blocks. The one for `inflate_fast` decodes random data with random codes, in buffers that end at pages nobody may touch. It found two accesses past a buffer in the version we wrote by hand.
+**What live calls cannot show.** git's SHA-1 also looks for collision attacks. No live call has one, so a version that lost this would pass on every call that is ever seen. So a function may bring its own check, which each version must pass first. git's has the four published collisions and random blocks. The one for `inflate_fast` decodes random data with random codes, in buffers that end at pages nobody may touch. It found two accesses past a buffer in the version written by hand.
 
 **Gate.** Before anything runs, the code is compiled and looked at instruction by instruction: no calls out, no system calls, no indirect jumps, no data that changes, no reads of thread memory, no processor feature the family lacks, and it must fit.
 
@@ -86,9 +86,9 @@ flowchart TB
 
 **Delivery.** One JSON record says which layers belong above which parent, and which share of the machines gets them. The worker looks at its machines as soon as a record changes. A running machine is changed as it runs. A sleeping one gets the layers when its memory is made again. A new fork has them from birth. Which machines are in the first 5% follows from their id alone, so nothing has to be remembered. Before all machines get a version it was judged on 1,000 live calls at least. A withdrawal is a note in memory first, so that no door waits for a slow disk.
 
-## What we changed in virtax
+## What I changed in virtax
 
-The branch has v0.1.23 merged, and these changes on top of it: about 2,100 lines, two fifths of them tests.
+My changes are in [my fork of virtax](https://github.com/prawesh-12/virtax), on the branch `kinship`, which begins at v0.1.23: about 2,100 lines, two fifths of them tests. [All changes in one view](https://github.com/prawesh-12/virtax/compare/v0.1.23...kinship). Virtax's `main` has moved on since, and the branch stays on the release that I tested.
 
 | Part | Files | What |
 |---|---|---|
@@ -96,7 +96,7 @@ The branch has v0.1.23 merged, and these changes on top of it: about 2,100 lines
 | Worker | `worker/bin/src/work/improve.rs`, `work.rs`, `memory.rs` | Follows the records. Keeps their layers from being merged or given up |
 | Vmm | `worker/vmm/src/vm/catch.rs`, `vcpu.rs`, `mod.rs`, `orders.rs`, `vmm.proto` | `Catch`, `Caught`, `LetOn`, `Sample`, `Mend` |
 
-This repository is the rest, and lies in the folder `kinship/` of that branch.
+This repository is the rest. To build, it is cloned into the folder `kinship/` of the fork: [Build and run](#build-and-run) has the two commands.
 
 | Folder | What |
 |---|---|
@@ -124,7 +124,7 @@ Measured on 30 December 2026 in a VM with 6 processors, on a laptop (Intel i5-12
 
 A single rollout varies by more than the gain. So there are 1,440 of them, the same six in every turn, and the result is a range: the mean gain is 8.7% and lies between 7.3 and 10.1% with 95% certainty. The old code against itself gives a range that includes zero.
 
-`demo/measure_work.py` makes these numbers. We did not change the workloads after we saw them.
+`demo/measure_work.py` makes these numbers. I did not change the workloads after I saw them.
 
 **The machinery**, with 10 forks of 512 MB that do nothing but pack, unpack and check data:
 
@@ -142,20 +142,20 @@ It costs 20 KB of memory for two functions together, not for each machine. That 
 
 ![What each running machine unzips over time, rising as the improvement arrives](demo/results/work-over-time.svg)
 
-This picture is that same checksum loop. It shows the delivery, and not what a real job gains. The lines sometimes step down by a third. We think that is the laptop, whose processors are not all equally fast. The whole table is [demo/results/table.md](demo/results/table.md), from `demo/measure.py`.
+This picture is that same checksum loop. It shows the delivery, and not what a real job gains. The lines sometimes step down by a third. I think that is the laptop, whose processors are not all equally fast. The whole table is [demo/results/table.md](demo/results/table.md), from `demo/measure.py`.
 
 ![Seconds until 5 and 10 machines have the faster function](demo/results/delivery-against-restart.svg)
 
-## How do we know it is right?
+## How do I know it is right?
 
 - **Old against old: 0 of 32,500 calls differed.** Each judged call runs the original twice.
 - **Wrong versions are caught.** Three were made by hand. `wrong-late` and `wrong-tail` fell within 12 calls, every time. `wrong-final` is wrong in 149 of 30,000 calls, about 1 in 200. 300 calls missed it 17 times of 90. So all machines get a version only after 1,000 calls, which caught it in all 30 judgements. By the numbers they would miss it about once in 150 times. That is the reason to go on judging.
-- **One was given out on purpose.** We forced `wrong-final` past the judge to every machine. `watch` found it in its first round and took it back by itself. A rollout of another wrong one stopped at its first machine.
+- **One was given out on purpose.** I forced `wrong-final` past the judge to every machine. `watch` found it in its first round and took it back by itself. A rollout of another wrong one stopped at its first machine.
 - **Every way to come to an improvement was tried:** running, asleep, a new fork of the old point, a fork of an improved fork, after a restart of the worker, and the withdrawal in each case.
-- **After a crash of the server** (ours ran out of memory once, by our own tests) two layers were nowhere any more: no machine had them at that moment. The tool now makes such layers again from their record, which has every byte.
-- **Two servers:** in a cluster of two workers with one pool, a machine on the second got the improvement 0.1 s after the record was there, and lost it the same way. One that moved from server to server while it worked kept it. When we told the second server that its processor lacks AVX-512, and the code needs it, the worker took it out of every machine there. `demo/vm/two-servers.sh` builds that cluster.
+- **After a crash of the server** (mine ran out of memory once, by my own tests) two layers were nowhere any more: no machine had them at that moment. The tool now makes such layers again from their record, which has every byte.
+- **Two servers:** in a cluster of two workers with one pool, a machine on the second got the improvement 0.1 s after the record was there, and lost it the same way. One that moved from server to server while it worked kept it. When I told the second server that its processor lacks AVX-512, and the code needs it, the worker took it out of every machine there. `demo/vm/two-servers.sh` builds that cluster.
 - **Load tests.** 30 minutes on each family, with machines put to sleep and woken in between: the agents' improvements given and taken 3,360 times, the data family's 7,047 times, the checksums' 8,342 times. On the final build both real families were loaded at the same time for ten more minutes, 1,458 changes with 28 sleeps. No wrong result, no restart, and no door open for longer than 9 s after it was withdrawn.
-- **What these tests found, and we fixed:** a door that was not safe to take out (one crash after 974 removals), a withdrawal that waited a minute when the storage pool was full, one that waited 37 s for a slow disk, and the worst: our own tool, which mends machines that have their own copy of a page, once took a machine for such a one, wrote into it, and so hid later improvements from it. The last one came with a nearly full disk: a door that was withdrawn and given again lay in the storage pool twice under one name, and a machine that had it could not fall asleep. Now a door has a new name each time it opens. And one in a demo run: virtax merged a machine's layers just while `spread` read them, and the family was left out. The tool now looks again. We provoked that race six times, and it got through each time.
+- **What these tests found, and I fixed:** a door that was not safe to take out (one crash after 974 removals), a withdrawal that waited a minute when the storage pool was full, one that waited 37 s for a slow disk, and the worst: my own tool, which mends machines that have their own copy of a page, once took a machine for such a one, wrote into it, and so hid later improvements from it. The last one came with a nearly full disk: a door that was withdrawn and given again lay in the storage pool twice under one name, and a machine that had it could not fall asleep. Now a door has a new name each time it opens. And one in a demo run: virtax merged a machine's layers just while `spread` read them, and the family was left out. The tool now looks again. I provoked that race six times, and it got through each time.
 - **The host module's own test** puts a layer in and takes it out 162,281 times under threads that read and write. None lost a write, or saw anything but the old byte or the new.
 - **Own checks:** git's SHA-1 was right on over 11 million random blocks and four published collisions, `inflate_fast` on 566,000 calls that wrote 1.35 GB, errors in the data among them. A SHA-1 that no longer sees attacks would pass every live call. It fails here.
 - **Outside of live calls,** a fuzzer ran Claude's two versions against zlib, with pages that cannot be read on both sides of the buffer: 2.3 and 4.5 million calls, all the same. It found nothing the judge had missed.
@@ -166,18 +166,18 @@ This picture is that same checksum loop. It shows the delivery, and not what a r
 
 - x86-64 only, and machines of at most 3 GiB.
 - The function must begin with `endbr64`, or be called directly from within one page. It must do the same again when it is called again, and return an integer or nothing. No floating point.
-- All improvements of a file share the unused bytes at the end of its code: 1,920 in Ubuntu's libz, 2,943 in git, and about 2,100 in the middle of the 1,484 libraries we looked at. What was given out once keeps its place. New code cannot go anywhere larger. It must be memory that every program with this library has already, that may be executed, and that a jump of 2 GB reaches: that is the library's own code, and nothing else. The body of the replaced function would be larger, but a thread may be asleep in the middle of it.
-- Few functions fit. Of 8,573 exported functions in libz, libc, libcrypto, libzstd and liblzma, 7,364 can have a door, 2,023 could be judged, and 147 are also long enough to be worth it. Internal ones come on top: we have not counted them.
+- All improvements of a file share the unused bytes at the end of its code: 1,920 in Ubuntu's libz, 2,943 in git, and about 2,100 in the middle of the 1,484 libraries I looked at. What was given out once keeps its place. New code cannot go anywhere larger. It must be memory that every program with this library has already, that may be executed, and that a jump of 2 GB reaches: that is the library's own code, and nothing else. The body of the replaced function would be larger, but a thread may be asleep in the middle of it.
+- Few functions fit. Of 8,573 exported functions in libz, libc, libcrypto, libzstd and liblzma, 7,364 can have a door, 2,023 could be judged, and 147 are also long enough to be worth it. Internal ones come on top: I have not counted them.
 - A function without a name is known by its place, so its card is about one build of the file. Another build needs its own.
 - The files' pages must be pinned in the parent (`mlock`), and Linux's compaction of pinned pages switched off. `demo/work/common.py` and `demo/work/begin.sh` do both.
 - Nothing here is about the model itself: no GPU, no tokenizer. libcrypto, with its SHA-256, takes 0.1% of the agents' time and has fast code already.
-- Half of an agent's time and a third of the data family's goes to Python itself, spread over hundreds of functions. We have not touched it.
+- Half of an agent's time and a third of the data family's goes to Python itself, spread over hundreds of functions. I have not touched it.
 - A machine that boots again from its disk leaves the family, and has the old function.
 - A program that writes to the library's file in place would write the door to its disk. Package managers write a new file instead.
 - Copies of a function that a compiler put into other functions stay as they are.
 - A twin has one processor. Mistakes that need two processors at the same data are not seen.
-- A withdrawal takes well under a second with a few machines. In our load tests the worst was 9 s, on a laptop whose disk was nearly full.
-- When virtax's pool is full, every write of every machine waits, and so does a rollout that has begun. It happened to us with four families in a pool of 64 GB: each machine that sleeps keeps up to a few layers of its memory there. The demos now check for room first.
+- A withdrawal takes well under a second with a few machines. In my load tests the worst was 9 s, on a laptop whose disk was nearly full.
+- When virtax's pool is full, every write of every machine waits, and so does a rollout that has begun. It happened to me with four families in a pool of 64 GB: each machine that sleeps keeps up to a few layers of its memory there. The demos now check for room first.
 - Records are files on one server. In a cluster `demo/share-records.sh` copies them to the others, and must run after each change. A machine that moves to a server without the records keeps what it has, and no withdrawal reaches it there.
 
 The tool only reads family machines. It changes them through records that the worker carries out, and through `Mend`, for a machine with its own copy of the page, which compares every old byte first. `demo/check-rule-10.sh` checks this in the source.
@@ -187,9 +187,9 @@ The tool only reads family machines. It changes them through records that the wo
 You need Linux on x86-64 with KVM and QEMU, 10 GB of free memory and 60 GB of disk. The host module is loaded in a VM only. On your own computer:
 
 ```bash
-# Our branch of virtax, and this repository inside of it. The path must have no spaces.
-git clone --branch kinship @VIRTAX@ virtax
-git clone @KINSHIP@ virtax/kinship
+# My branch of virtax, and this repository inside of it. The path must have no spaces.
+git clone --branch kinship https://github.com/prawesh-12/virtax.git virtax
+git clone https://github.com/prawesh-12/kinship.git virtax/kinship
 cd virtax/kinship
 demo/vm/start.sh                                  # a VM in ~/kinship/vm. 3 minutes
 demo/vm/sync.sh                                   # copies the source into the VM
@@ -201,9 +201,9 @@ For another folder set LAB, for each command here. The VM's disk grows to about 
 cd ~/virtax
 kinship/demo/vm/install.sh                        # virtax 0.1.23, pinned. It warns of a pool larger than the disk: it takes only what is used
 ./setup; . ~/.cargo/env                           # virtax's own tools: Rust, Zig, Go, clang. 8 minutes
-kinship/demo/vm/build.sh                          # our worker, vmm and module, about 5 minutes
+kinship/demo/vm/build.sh                          # the changed worker, vmm and module, about 5 minutes
 kinship/demo/vm/build.sh kinship kinship-twin
-kinship/demo/vm/swap.sh ours                      # puts them in place. swap.sh release goes back
+kinship/demo/vm/swap.sh built                     # puts them in place. swap.sh release goes back
 kinship/demo/family.sh 5 agent                    # one parent, five forks that work as coding agents do. 2 minutes
 kinship/demo/family.sh 3 data                     # web pages to clean text
 kinship/demo/family.sh 1 rl                       # the image that rollouts are made of
@@ -251,4 +251,4 @@ New here: one change reaches a whole family of machines through memory they shar
 
 ## Licences
 
-`plan/`, `twin/`, `functions/` and `tool/guest/` are under Apache-2.0. The tool links virtax's core, so it is under the core's licence. What comes from zlib keeps zlib's licence, and what comes from git's sha1dc the MIT licence: `old.c`, `check.c` and `reference/` beside each card. Our changes to virtax keep the licence of the part they are in: GPL-2.0-only for the host module. [REUSE.toml](REUSE.toml) says it for each file.
+`plan/`, `twin/`, `functions/` and `tool/guest/` are under Apache-2.0. The tool links virtax's core, so it is under the core's licence. What comes from zlib keeps zlib's licence, and what comes from git's sha1dc the MIT licence: `old.c`, `check.c` and `reference/` beside each card. My changes to virtax keep the licence of the part they are in: GPL-2.0-only for the host module. [REUSE.toml](REUSE.toml) says it for each file.
