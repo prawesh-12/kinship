@@ -44,16 +44,25 @@ $ kinship top --seconds 90
 
 ```console
 $ kinship propose functions/git/at_374dc0/card.json --with 'COMMAND'
-try 13
-  REFUSED: it was refused by the gate: the function's own check failed: different: shattered-1.
-try 14
-  2432 bytes   at_374dc0 14                   accepted   200 of 200 the same   1.6 times as fast
+try 29
+  REFUSED: it was refused by the gate: the function's own test failed: wrong result for shattered-1.
+try 30
+  2432 bytes   at_374dc0 30                   accepted   200 of 200 calls equal   1.5 times as fast
   ACCEPTED
 ```
 
-**3. Roll it out.** `kinship rollout` gives the version to 5%, then 25%, then 100% of the VMs. It checks their health and judges new calls after each step. If anything goes wrong, it withdraws the version by itself.
+**3. Roll it out.** `kinship rollout` gives the version to 5%, then 25%, then 100% of the VMs. It checks their health and judges new calls after each step. If anything goes wrong, it withdraws the version by itself. With only two VMs, the first step already reaches one of them (output shortened):
 
-**4. Take it back, or give it again.** `kinship withdraw at_374dc0-1` restores the original function in every VM. `kinship share at_374dc0-1 100` turns the improvement on again.
+```console
+$ kinship rollout functions/git/at_374dc0/card.json /var/lib/kinship/tries/at_374dc0/30
+at_374dc0-1: at 75%, 1 of 2 running machines have it, after 0.0 s
+at_374dc0 at_374dc0-1          accepted   300 of 300 calls equal   1.3 times as fast
+at_374dc0-1: 500 calls judged so far. 1000 are needed before every machine gets it
+at_374dc0 at_374dc0-1          accepted   500 of 500 calls equal   1.5 times as fast
+at_374dc0-1: at 100%, 2 of 2 running machines have it, after 0.1 s
+```
+
+**4. Take it back, or turn it on again.** `kinship withdraw at_374dc0-1` restores the original function in every VM. `kinship share at_374dc0-1 100` turns the improvement on again.
 
 `kinship cycle` runs the whole loop without you.
 
@@ -177,7 +186,7 @@ sudo systemd-run --unit kinship-watch --collect --property=Restart=on-failure \
 	--property=SuccessExitStatus=130 $K watch --every 10m
 ```
 
-An improvement belongs to one copy of a file. Ubuntu has git at two paths, so `status` lists two improvements for it. In a small family, the first rollout step uses the smallest percentage that reaches one VM. It can therefore say 55 instead of 5.
+An improvement belongs to one copy of a file. Ubuntu has git at two paths, so `status` lists two improvements for it. In a small family, the first rollout step uses the smallest percentage that reaches one VM. It can therefore say 75 instead of 5.
 
 ## Limits
 
@@ -206,7 +215,7 @@ Kinship also needs about 2,100 changed lines in virtax itself. They are on the b
 
 I built Kinship with Claude. Before 22 December 2026, while planning, I wrote the two operations of the kernel module with their tests, the rules in `plan/`, first versions of the changes to the worker and the vmm, `tool/guest/atlas.c`, `flat.ld`, and a prototype of the twin in C (`twin/lab/`). Everything else came later.
 
-Claude Opus 5.6 wrote each `versions/ai.c` through `kinship propose`, from the task text alone. I wrote `versions/good.c` and the wrong versions by hand, with Claude's help.
+Claude Opus 5.6 wrote each `versions/ai.c` through `kinship propose`, from the task text alone. I have improved the wording of the task text since then, and its rules are the same. I wrote `versions/good.c` and the wrong versions by hand, with Claude's help.
 
 ## Related work
 
