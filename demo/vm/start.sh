@@ -103,7 +103,7 @@ until_it_answers() {
 
 until_it_answers
 if [ ${#seed_args[@]} -gt 0 ]; then
-    echo "It is new: its Linux is brought up to date and started again, about 2 minutes."
+    echo "This is a new VM. Updating and restarting its Linux takes about 2 minutes."
     # The host module fits only one kernel version. So install the newest kernel now and prevent later updates.
     # cloud-init has finished its work. Disable it, because on the next start it would find no configuration and give
     # the VM a new identity and new SSH keys.

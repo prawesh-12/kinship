@@ -27,4 +27,4 @@ for id in "${improvements[@]}"; do
     if sudo test -d "/var/lib/kinship/improvements/$id"; then sudo mv "/var/lib/kinship/improvements/$id" "$old/improvements/"; fi
 done
 mv "$FAMILY" "$FAMILY.old"
-echo "the family is gone, and its improvements are in $old"
+echo "the family is removed. Its improvements are now in $old"

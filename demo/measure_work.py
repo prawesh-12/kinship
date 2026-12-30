@@ -73,7 +73,7 @@ def many_rollouts(give, rounds):
             except NoAnswer as why:
                 # Discard the whole round, even if its other turns succeeded.
                 left_out += 1
-                print(f"a round is left out: {why}", flush=True)
+                print(f"skipped a round: {why}", flush=True)
                 if left_out > rounds // 10:
                     raise
                 continue
@@ -116,7 +116,7 @@ def main():
     chain = held[machines[0]]["chain"]
     ours = [one for one in known.values() if one["parent"] in chain and one["share"] > 0 and not one["counts"]["has_other"]]
     if not ours:
-        raise SystemExit("this family has no improvement that is given out")
+        raise SystemExit("this family has no active improvement")
     ids = [one["id"] for one in ours]
 
     if work != "rl":

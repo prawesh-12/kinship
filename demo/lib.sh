@@ -21,7 +21,7 @@ fail() {
 enough_room() {
     local free
     free="$(vx cluster pool --json | jq '(([.volumes[] | .size - .used] | add) - .reserve) / 1073741824 | floor')"
-    [ "$free" -ge 4 ] || fail "virtax's pool has ${free} GiB left for machines, and 4 are needed: remove a family you do not use, with vx machine remove"
+    [ "$free" -ge 4 ] || fail "virtax's pool has ${free} GiB left for machines, but the demo needs 4 GiB. Remove a family that you do not use, with vx machine remove"
 }
 
 phase() { vx machine get "$1" --json | jq -r '[.. | .phase? // empty][0]'; }
@@ -37,7 +37,7 @@ wake() {
             why="$(vx machine wake "$id" --wait 2>&1)" && continue 2
             sleep 5
         done
-        fail "$id does not wake: $why"
+        fail "$id does not wake up: $why"
     done
 }
 
@@ -97,7 +97,7 @@ expect() {
         [ "$found" = "$3" ] && return
         sleep 0.5
     done
-    fail "$2 has $1 as '$found', not as '$3'"
+    fail "the state of $1 in $2 is '$found', but it should be '$3'"
 }
 
 # layers_once ID MACHINE: checks that both layers are in the machine's chain exactly once, with the door above the code.
@@ -111,7 +111,7 @@ layers_once() {
             | ([.[] | select(. == $code)] | length) == 1 and ($doors | length) == 1 and index($doors[0]) > index($code)' <<< "$chain" > /dev/null && return
         sleep 0.5
     done
-    fail "$2 does not have the two layers of $1 once, the door above the code: $chain"
+    fail "$2 must have both layers of $1 exactly once, with the door above the code. Its layers: $chain"
 }
 
 right() {

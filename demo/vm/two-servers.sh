@@ -69,7 +69,7 @@ up() {
     sleep 20
     for side in a b; do
         until on "$side" true 2> /dev/null; do sleep 3; done
-        [ "$(on "$side" uname -r)" = "$kernel" ] || { echo "$side runs another Linux than the module is for" >&2; exit 1; }
+        [ "$(on "$side" uname -r)" = "$kernel" ] || { echo "server $side runs a different Linux version than the module was built for" >&2; exit 1; }
         # The second network card, found by its address, links the two VMs.
         on "$side" "printf 'network:\n  version: 2\n  ethernets:\n    lan:\n      match: { macaddress: \"52:54:00:4b:49:$([ "$side" = a ] && echo 01 || echo 02)\" }\n      set-name: lan0\n      addresses: [$([ "$side" = a ] && echo '10.77.0.1/24, 10.77.0.3/24' || echo 10.77.0.2/24)]\n' | sudo tee /etc/netplan/60-lan.yaml > /dev/null
             sudo chmod 600 /etc/netplan/60-lan.yaml; sudo netplan apply 2> /dev/null; sudo modprobe nvme-tcp"

@@ -58,7 +58,7 @@ table() {
         [[ "$line" == *wrong=0 ]] || fail "$id has wrong results"
         family=$((family + $(sed 's/.*unpack=\([0-9]*\).*/\1/' <<< "$line")))
     done
-    echo "the family unzips $family MB/s"
+    echo "the family decompresses $family MB/s"
 }
 
 for id in $("$K" status --json | jq -r '.[] | select(.share > 0) | .id'); do
@@ -69,15 +69,15 @@ sleep 5
 declare -A before
 for id in "${running[@]}"; do before[$id]="$(number "$id" total)"; done
 
-part "1. A family at work: copies of one machine, all running the same code from the same memory"
+part "1. The family at work: copies of one machine, all using the same code from the same memory"
 table
 slow=$family
 
 part "2. Where does the whole family spend its time?"
 show top --seconds 10 | head -9 | tee "$work/top"
-grep -q 'adler32_z' "$work/top" || fail "top does not name adler32_z"
+grep -q 'adler32_z' "$work/top" || fail "top does not show adler32_z"
 
-part "3. Faster versions, each judged against the original on live calls in copies of a held machine"
+part "3. Faster versions, each compared with the original on live calls, in a stopped copy of a machine"
 if [ $MODEL -eq 1 ]; then
     with="curl -sf --data-binary @- http://10.0.2.2:8902/" author="a model"
 else
@@ -88,39 +88,39 @@ fi
 accepted="$(show propose "$CARD" --with "$with" --author "$author" --room 928 | tail -n 1)"
 [ -n "$accepted" ] || fail "no version was accepted"
 echo
-echo "One wrong version up close:"
+echo "Here is one wrong version in detail:"
 mkdir "$work/wrong-final"
 "$K" gate "$CARD" "$FUNCTIONS/adler32_z/versions/wrong-final.c" -o "$work/wrong-final"
 code=0
 show judge "$CARD" "$work/wrong-final/new.bin" --calls 300 || code=$?
 [ $code -eq 1 ] || fail "wrong-final was not refused (exit $code)"
 
-part "4. First one machine, then all, while they work"
+part "4. Roll it out to one machine, then to all, while they work"
 minutes=$((1 - AUTO))
 id="$(show rollout "$CARD" "$accepted" --minutes $minutes --check "grep -q 'wrong=0\$' /progress" --json | jq -r .id)"
 sleep 3
 table
-[ "$family" -gt $((slow * 5 / 4)) ] || fail "the family unzips $family MB/s, and $slow before"
+[ "$family" -gt $((slow * 5 / 4)) ] || fail "the family decompresses $family MB/s, compared to $slow MB/s before"
 for one in "${running[@]}"; do
     expect "$id" "$one" has_it
-    [ "$(number "$one" total)" -gt "${before[$one]}" ] || fail "$one began its count again"
+    [ "$(number "$one" total)" -gt "${before[$one]}" ] || fail "$one lost its count"
 done
 
-part "5. A fork that slept wakes with it. A new fork of the old point has it from birth"
+part "5. A sleeping fork has it when it wakes up, and a new fork starts with it"
 if [ -n "$sleeper" ]; then
     wake "$sleeper"
     expect "$id" "$sleeper" has_it
-    echo "$sleeper woke:  $(vx machine exec "$sleeper" -- cat /progress)"
+    echo "$sleeper woke up:  $(vx machine exec "$sleeper" -- cat /progress)"
     sleep_now "$sleeper"
 fi
 born="$(fork_of "$(jq -r .point "$FAMILY")" "$(jq -r .frozen "$FAMILY")" "demo-$$")"
 expect "$id" "$born" has_it
 sleep 3
-echo "$born is new:  $(vx machine exec "$born" -- cat /progress)"
+echo "$born is new:   $(vx machine exec "$born" -- cat /progress)"
 remove "$born"
 born=""
 
-part "6. One command takes it back, one gives it again"
+part "6. One command takes it back, and one turns it on again"
 show withdraw "$id" | head -1
 for one in "${running[@]}"; do expect "$id" "$one" not_chosen; done
 sleep 3
@@ -128,7 +128,7 @@ table
 show share "$id" 100
 for one in "${running[@]}"; do expect "$id" "$one" has_it; done
 
-part "7. Judging goes on, on calls that nobody has seen yet"
+part "7. Kinship keeps judging it on new calls"
 show watch "$id" --once --calls 300
 show status "$id"
 

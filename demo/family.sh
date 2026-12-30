@@ -27,14 +27,14 @@ MEMORY="${MEMORY:-$([ -n "$WORK" ] && echo 768M || echo 512M)}"
 OUTPUT_FILE="$HOME/family${NAME:+-$NAME}.json"
 
 if [ -f "$OUTPUT_FILE" ]; then
-    echo "There is a family already: family-remove.sh takes it away." >&2
+    echo "This family already exists. To remove it, run family-remove.sh." >&2
     exit 1
 fi
 
 # Below this much free space on the worker, virtax creates no disks and reports no error.
 free_gb="$(df --output=avail -BG / | tail -1 | tr -dc 0-9)"
 if [ "$free_gb" -lt 22 ]; then
-    echo "Only ${free_gb} GB are free, and virtax waits below 20. Remove ~/virtax/target/virtax-try, or old files of cargo." >&2
+    echo "Only ${free_gb} GB are free, and virtax stops creating disks below 20 GB. Remove ~/virtax/target/virtax-try, or old build files of cargo." >&2
     exit 1
 fi
 
@@ -118,6 +118,6 @@ printf '%s\n' "${forks[@]}" | jq -R . | jq -s \
 
 KINSHIP_FAMILY="$NAME" "${SCRIPT_DIR}/progress.sh"
 if [ -n "$WORK" ] && [ "$FORK_COUNT" -gt "${AWAKE:-2}" ]; then
-    echo "All but ${AWAKE:-2} of them sleep now: together they need more memory than a small server has."
+    echo "${AWAKE:-2} of them are awake, and the others sleep, because all together need more memory than a small server has."
     (KINSHIP_FAMILY="$NAME"; . "${SCRIPT_DIR}/lib.sh"; only "${AWAKE:-2}")
 fi

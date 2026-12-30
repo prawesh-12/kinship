@@ -28,5 +28,5 @@ mapfile -t cores < <(for cpu in /sys/devices/system/cpu/cpu[0-9]*; do
 done | sort -k1,1nr -k2,2n | awk '{ print $2 }')
 for number in "${!threads[@]}"; do
     taskset -pc "${cores[$((number % ${#cores[@]}))]}" "${threads[$number]}" > /dev/null
-    echo "the VM's processor $number is on ${cores[$((number % ${#cores[@]}))]}"
+    echo "the VM's processor $number is pinned to core ${cores[$((number % ${#cores[@]}))]}"
 done

@@ -61,7 +61,7 @@ def newest(function):
     """The active improvement of this function."""
     found = [one for one in status() if one["share"] > 0 and one["id"].startswith(function + "-") and not one["counts"]["has_other"]]
     if not found:
-        raise SystemExit(f"no improvement of {function} is given out")
+        raise SystemExit(f"there is no active improvement of {function}")
     return found[-1]["id"]
 
 
@@ -216,7 +216,7 @@ def judge():
                 turn += 1
                 verdicts = kinship("judge", card, *bins, "--from", FORKS[turn % 3], "--calls", JUDGED_CALLS, ok=(0, 1))
                 if not verdicts and turn < 3 * JUDGEMENTS[function]:
-                    print("no verdict: judged again", file=sys.stderr)
+                    print("no verdict, so judging again", file=sys.stderr)
                     continue
                 for source, verdict in zip(wrong, verdicts):
                     shown[source.stem].append(sorted(one["call"] for one in verdict["different"] + verdict["not_finished"]))

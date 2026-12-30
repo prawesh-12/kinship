@@ -20,10 +20,10 @@ ids=("$@")
 if [ ${#ids[@]} -eq 0 ]; then
     mapfile -t ids < <("$K" status --json | jq -r '.[] | select(.share > 0 and .counts.has_it > 0) | .id')
 fi
-[ ${#ids[@]} -gt 0 ] || fail "nothing is given out: kinship apply or rollout first"
+[ ${#ids[@]} -gt 0 ] || fail "there is no active improvement. Run kinship rollout first"
 
 mapfile -t awake < <(vx machine list --json | jq -r '.. | objects | select(.phase? == "running") | .id' | grep -xFf <(printf '%s\n' "${forks[@]}"))
-[ ${#awake[@]} -gt 0 ] || fail "no fork runs"
+[ ${#awake[@]} -gt 0 ] || fail "no fork is running"
 
 boot() { timeout 20 vx machine exec "$1" -- cat /proc/sys/kernel/random/boot_id; }
 
@@ -76,7 +76,7 @@ sleep 3
 
 for id in "${awake[@]}"; do
     right "$id"
-    [ "$(boot "$id")" = "${boots[$id]}" ] || fail "$id started again"
+    [ "$(boot "$id")" = "${boots[$id]}" ] || fail "$id restarted"
     [ "$(number "$id" total)" -gt "${totals[$id]}" ] || fail "$id: its total did not grow"
 done
 echo "load.sh: PASS. $changes changes of ${#awake[@]} machines, $sleeps sleeps, $slow changes over 1 s, the longest $longest ms, no wrong result, no restart"

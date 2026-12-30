@@ -50,7 +50,7 @@ show() {
 
 running=("${forks[@]:0:$AWAKE}")
 sleeper="${forks[$AWAKE]:-}"
-[ -n "$sleeper" ] || fail "one of the agents' machines must sleep: make the family with more than $AWAKE"
+[ -n "$sleeper" ] || fail "at least one agent machine must be asleep. Create the family with more than $AWAKE forks"
 
 table() {
     local id line
@@ -62,7 +62,7 @@ table() {
 }
 
 enough_room
-echo "Getting ready, about a minute: every family begins without improvements, $AWAKE of the agents' machines are awake, all others sleep."
+echo "Preparing the families, which takes about a minute. No family has an improvement at the start. $AWAKE agent machines are awake, and all others sleep."
 others=()
 for name in data rl; do
     if [ -f "$HOME/family-$name.json" ]; then others+=("$name"); fi
@@ -84,37 +84,37 @@ sleep 3
 declare -A before
 for id in "${running[@]}"; do before[$id]="$(number "$id" total)"; done
 
-part "1. Coding agents' machines, all forks of one: each installs packages, clones, unpacks and tests, in its own order"
+part "1. Machines of coding agents, all forked from one. Each installs packages, clones, unpacks, and tests, in its own order"
 table
 
-part "2. Where do all of them spend their time?"
+part "2. Where do all these machines spend their time?"
 show top --seconds 15 | head -9 | tee "$work/top"
-grep -q 'at_374dc0' "$work/top" || fail "top does not name at_374dc0, git's SHA-1"
-echo "git's SHA-1 has no name in the file, so kinship calls it by its place. It looks for collision attacks as it hashes."
+grep -q 'at_374dc0' "$work/top" || fail "top does not show at_374dc0, git's SHA-1"
+echo "at_374dc0 is git's SHA-1. The file does not contain its name, so kinship uses its offset. The function also detects collision attacks."
 
-part "3. A faster version: first its own check, then live calls, in copies of a machine that is held"
+part "3. Get a faster version. It must pass the function's own test, and then live calls in a stopped copy of a machine"
 if [ $MODEL -eq 1 ]; then
     with="curl -sf --data-binary @- http://10.0.2.2:8902/" author="a model"
 else
-    echo "(two recorded versions, judged live. The first no longer sees the attacks)"
+    echo "(Two recorded versions, judged live. The first one no longer detects the attacks.)"
     with="$DEMO/recorded.sh $work/turn $GIT/versions/wrong-blind.c $GIT/versions/ai.c" author="claude-opus-5-6, recorded"
 fi
 accepted="$(show propose "$CARD" --with "$with" --author "$author" --calls 200 | tail -n 1)"
 [ -n "$accepted" ] || fail "no version was accepted"
 
-part "4. First one machine, then all, while they work"
+part "4. Roll it out to one machine, then to all, while they work"
 minutes=$((1 - AUTO))
 id="$(show rollout "$CARD" "$accepted" --minutes $minutes --check "grep -q 'wrong=0\$' /progress" --json | jq -r .id)"
 for one in "${running[@]}"; do
     expect "$id" "$one" has_it
-    [ "$(number "$one" total)" -ge "${before[$one]}" ] || fail "$one began its count again"
+    [ "$(number "$one" total)" -ge "${before[$one]}" ] || fail "$one lost its count"
 done
 table
 
-part "5. A machine that slept wakes with it. A new fork of the old point has it from birth"
+part "5. A sleeping machine has it when it wakes up, and a new fork starts with it"
 wake "$sleeper"
 expect "$id" "$sleeper" has_it
-echo "$sleeper woke:  $(vx machine exec "$sleeper" -- cat /progress)"
+echo "$sleeper woke up:  $(vx machine exec "$sleeper" -- cat /progress)"
 sleep_now "$sleeper"
 born="$(fork_of "$(jq -r .point "$FAMILY")" "$(jq -r .frozen "$FAMILY")" "demo-$$")"
 expect "$id" "$born" has_it
@@ -122,23 +122,23 @@ echo "$born is new:  $(vx machine exec "$born" -- cat /progress)"
 remove "$born"
 born=""
 
-part "6. One version for every copy of git: Ubuntu has two, and other families have theirs. Each after live calls of its own"
-echo "(all but one of the agents' machines sleep meanwhile, for the memory of this small server)"
+part "6. Offer it to every other copy of git: Ubuntu has two, and other families have their own. Each is judged on its own live calls"
+echo "(Only one agent machine stays awake during this part, because this small server has little memory.)"
 sleep_now "${running[@]:1}"
 for name in "${others[@]}"; do in_family "$name" only 1; done
 code=0
 show spread "$id" --minutes 0 --calls 100 || code=$?
 [ $code -eq 0 ] || [ $code -eq 3 ] || fail "spread ended with $code"
 if [ -f "$HOME/family-rl.json" ]; then
-    KINSHIP_FAMILY=rl "$K" status --json | jq -e '[.[] | select(.share == 100)] | length > 0' > /dev/null || fail "the rl family did not get it"
+    KINSHIP_FAMILY=rl "$K" status --json | jq -e '[.[] | select(.share == 100)] | length > 0' > /dev/null || fail "the rl family did not get the improvement"
     echo
-    echo "RL rollouts live for a few seconds, and are born with it. In half a minute, and all with the right reward:"
-    KINSHIP_FAMILY=rl "$DEMO/rollouts.py" 30 3 | jq -r '"  \(.rollouts) rollouts. A machine is made in \(.made_s) s, its task takes \(.task_s) s, wrong ones: \(.wrong)"'
+    echo "RL rollouts live for only a few seconds, and start with the improvement. This is the result of half a minute, all with the right reward:"
+    KINSHIP_FAMILY=rl "$DEMO/rollouts.py" 30 3 | jq -r '"  \(.rollouts) rollouts. Creating a machine takes \(.made_s) s, and its task takes \(.task_s) s. Wrong rewards: \(.wrong)"'
 fi
 for name in "${others[@]}"; do in_family "$name" only 0; done
 only "$AWAKE"
 
-part "7. One command takes a version back, one gives it again. What it gains: the same tasks with it, without it, and with it"
+part "7. One command takes it back, and one turns it on again. The same tasks run with it, without it, and with it again"
 mapfile -t both < <("$K" status --json | jq -r '.[] | select(.share > 0) | .id')
 with="$(same_tasks "${running[0]}")"
 for one in "${both[@]}"; do show withdraw "$one" | head -1; done
@@ -147,11 +147,11 @@ without="$(same_tasks "${running[0]}")"
 for one in "${both[@]}"; do show share "$one" 100; done
 for one in "${running[@]}"; do expect "$id" "$one" has_it; done
 again="$(same_tasks "${running[0]}")"
-echo "Eight tasks of an agent take $with s of processor time with it, $without s without it, and $again s with it again."
+echo "Eight agent tasks take $with s of CPU time with it, $without s without it, and $again s with it again."
 jq -en "($with + $again) / 2 < $without * 0.97" > /dev/null || fail "the tasks are not faster"
 table
 
-part "8. Judging goes on, on calls that nobody has seen yet"
+part "8. Kinship keeps judging it on new calls"
 show watch "$id" --once --calls 200
 show status "$id"
 

@@ -23,7 +23,7 @@ BACKUP_DIR="$HOME/release"
 
 newest="$(basename "$(find /lib/modules -maxdepth 1 -name '*-generic' | sort -V | tail -1)")"
 if [ "$newest" != "$(uname -r)" ]; then
-    echo "Error: Linux $newest is installed, and $(uname -r) runs. The module is for the one that runs, so restart first, and build again." >&2
+    echo "Error: Linux $newest is installed, but $(uname -r) is running. The module must match the newest kernel. Restart the VM and build again." >&2
     exit 1
 fi
 
@@ -52,7 +52,7 @@ case "$action" in
 esac
 
 if [[ "$(modinfo -F vermagic "$module")" != "$(uname -r) "* ]]; then
-    echo "Error: $module is for Linux $(modinfo -F vermagic "$module" | cut -d' ' -f1), and $(uname -r) runs: build it again." >&2
+    echo "Error: $module is for Linux $(modinfo -F vermagic "$module" | cut -d' ' -f1), but $(uname -r) is running. Build it again." >&2
     exit 1
 fi
 

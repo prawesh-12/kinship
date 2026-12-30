@@ -70,7 +70,7 @@ for _ in $(seq 30); do
     [ "$after" -gt "$before" ] && break
     sleep 1
 done
-[ "$after" -gt "$before" ] || fail "$one counts $after now, and $before before it slept"
+[ "$after" -gt "$before" ] || fail "$one has a count of $after now, but it had $before before it went to sleep"
 
 fork="$(fork_of "$point" "$(jq -r .frozen "$FAMILY")" "check-old-$$")"
 made+=("$fork")
