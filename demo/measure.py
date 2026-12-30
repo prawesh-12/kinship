@@ -183,6 +183,7 @@ def speed():
 
 def memory():
     records = [json.loads(run("sudo", "cat", path)) for path in run("sudo", "find", "/var/lib/virtax/worker/kinship", "-name", "*.json").split()]
+    records = [one for one in records if one["parent"].startswith(FAMILY["parent"])]
     pages = sum(len({(edit["layer"], edit["page"]) for edit in one["edits"] + one.get("stones", [])}) for one in records if one["share"] > 0)
     return {"shared_kib": pages * 4, "written_into_each_kib": pages * 4 * len(FORKS), "machines": len(FORKS)}
 

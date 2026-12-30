@@ -1,6 +1,6 @@
 #!/bin/bash
 # Give and take improvements again and again while every fork works, and put a fork to sleep and wake it now and then.
-# Fails when a change takes longer than 30 s (a stalled disk holds up the worker), a result is wrong, a count goes back, or a machine started again.
+# Fails when a door is open for 10 s after its withdrawal, a change takes longer than 2 min (a stalled disk holds up the record), a result is wrong, a count goes back, or a machine started again.
 #
 # Usage:
 #   load.sh [minutes] [improvement ...]    (default: 1 minute, every improvement that a running machine has)
@@ -30,6 +30,8 @@ for id in "${awake[@]}"; do
 done
 for id in "${ids[@]}"; do share[$id]=100; done
 
+said="$(mktemp)"
+trap 'rm -f "$said"' EXIT
 changes=0 sleeps=0 longest=0 slow=0
 asleep="" slept_at=$SECONDS
 until=$((SECONDS + MINUTES * 60))
@@ -38,9 +40,13 @@ while [ $SECONDS -lt $until ]; do
     id="${ids[RANDOM % ${#ids[@]}]}"
     share[$id]=$((100 - share[$id]))
     began=$(date +%s%N)
-    "$K" share "$id" "${share[$id]}" > /dev/null || fail "share $id ${share[$id]}"
+    "$K" share "$id" "${share[$id]}" > /dev/null 2> "$said" || fail "share $id ${share[$id]}: $(cat "$said")"
+    cat "$said" >&2
     took=$((($(date +%s%N) - began) / 1000000))
-    [ $took -le 30000 ] || fail "share $id ${share[$id]} took $took ms"
+    # The command also waits until the disk has its record, which on a full laptop takes long. The doors must not wait.
+    [ $took -le 120000 ] || fail "share $id ${share[$id]} took $took ms"
+    open="$(sed -n 's/.*doors were closed after \([0-9]*\)\..*/\1/p' "$said")"
+    [ "${open:-0}" -lt 10 ] || fail "a door of $id was open for $open s"
     longest=$((took > longest ? took : longest))
     slow=$((slow + (took > 1000)))
     changes=$((changes + 1))
