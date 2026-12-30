@@ -23,10 +23,14 @@ for line in subprocess.check_output(["bash", "-c", ". ~/env; env -0"]).split(b"\
         os.environ[name] = value
 
 
+class NoAnswer(RuntimeError):
+    """virtax did not do what it was asked: this says nothing about the task."""
+
+
 def vx(*words, check=True):
     done = subprocess.run(["vx", *words], capture_output=True, text=True)
     if check and done.returncode:
-        raise RuntimeError(f"vx {' '.join(words[:3])}: {done.stderr.strip()[-300:]}")
+        raise NoAnswer(f"vx {' '.join(words[:3])}: {done.stderr.strip()[-300:]}")
     return done.stdout
 
 

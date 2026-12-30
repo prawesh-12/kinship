@@ -58,20 +58,28 @@ def in_range(ratios):
 
 def many_rollouts(give, rounds):
     """Each round is with, without, without, with, of the same six rollouts."""
-    from rollouts import these
-    turns = []
+    from rollouts import NoAnswer, these
+    turns, left_out = [], 0
     these(range(6), ROLLOUTS_AT_ONCE)
     try:
-        for number in range(rounds):
+        while len(turns) < rounds:
             turn = {}
-            for name, share in (("with", 100), ("without", 0), ("without again", 0), ("with again", 100)):
-                give(share)
-                turn[name] = [(task, processor) for _, task, _, processor in these(range(6), ROLLOUTS_AT_ONCE)]
+            try:
+                for name, share in (("with", 100), ("without", 0), ("without again", 0), ("with again", 100)):
+                    give(share)
+                    turn[name] = [(task, processor) for _, task, _, processor in these(range(6), ROLLOUTS_AT_ONCE)]
+            except NoAnswer as why:
+                # The whole round goes, whatever its other turns said.
+                left_out += 1
+                print(f"a round is left out: {why}", flush=True)
+                if left_out > rounds // 10:
+                    raise
+                continue
             turns.append(turn)
-            print(f"round {number + 1}: { {name: round(sum(one[1] for one in each), 2) for name, each in turn.items()} }", flush=True)
+            print(f"round {len(turns)}: { {name: round(sum(one[1] for one in each), 2) for name, each in turn.items()} }", flush=True)
     finally:
         give(100)
-    found = {"rounds": rounds, "rollouts": rounds * 24, "machines": ROLLOUTS_AT_ONCE, "kinds": {}}
+    found = {"rounds": rounds, "rounds_left_out": left_out, "rollouts": rounds * 24, "machines": ROLLOUTS_AT_ONCE, "kinds": {}}
     for kind, at in (("one rollout", 1), ("one rollout, by the clock", 0)):
         def total(turn, *names):
             return sum(one[at] for name in names for one in turn[name])
