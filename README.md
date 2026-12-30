@@ -193,6 +193,7 @@ git clone https://github.com/prawesh-12/kinship.git virtax/kinship
 cd virtax/kinship
 demo/vm/start.sh                                  # a VM in ~/kinship/vm. 3 minutes
 demo/vm/sync.sh                                   # copies the source into the VM
+demo/vm/pin.sh                                    # after each start: keeps the VM on the fast cores, where a laptop has slow ones too
 ```
 
 For another folder set LAB, for each command here. The VM's disk grows to about 25 GB. Then in the VM (`demo/vm/kin` opens a shell there):
