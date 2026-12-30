@@ -381,7 +381,10 @@ impl Verdict {
             format!("REFUSED    wrong in {count} of {} calls, smallest: {}", self.judged, issue.text())
         } else if self.accepted {
             let times = self.faster.iter().flat_map(|faster| &faster.at_sizes_with_5_percent);
-            let times: Vec<_> = times.map(|(size, times)| format!("{size} B {times:.1}x")).collect();
+            let has_sizes = !self.sizes.contains_key(ANY);
+            let times: Vec<_> = times
+                .map(|(size, times)| if has_sizes { format!("{size} B {times:.1}x") } else { format!("{times:.1} times as fast") })
+                .collect();
             format!("accepted   {} of {} the same   {}", self.same, self.judged, times.join("   "))
         } else {
             format!(
@@ -523,7 +526,7 @@ impl<'a> Judging<'a> {
         {
             let why = format!("{why:#}");
             if self.untimed.as_ref() != Some(&why) {
-                eprintln!("call {number} is not timed: {why}");
+                eprintln!("call {number} is judged, but its speed is not measured: {why}");
                 self.untimed = Some(why);
             }
         }

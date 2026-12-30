@@ -173,7 +173,12 @@ pub fn inspect(control: &Control, records: &[Record], only: Option<&str>) -> any
                 continue;
             }
             // A machine that ends while it is looked at has no bytes to read.
-            let Ok(state) = state(control, records, rec, id, region) else { continue };
+            let Ok(mut state) = state(control, records, rec, id, region) else { continue };
+            // Its bytes are read one after the other. A door that opens in between is half there.
+            if state == "not_known" {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                state = self::state(control, records, rec, id, region).unwrap_or(state);
+            }
             match state {
                 "has_it" => counts.has_it += 1,
                 "going_out" => counts.going_out += 1,

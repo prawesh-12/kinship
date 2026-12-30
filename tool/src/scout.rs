@@ -237,6 +237,17 @@ fn family_files() -> Vec<Value> {
     found.into_iter().map(|(_, _, family)| family).collect()
 }
 
+/// Whether `layer` is a machine's of the family that `KINSHIP_FAMILY` names. When it names none, every layer is.
+pub fn is_in_the_named_family(layer: &str) -> bool {
+    if std::env::var("KINSHIP_FAMILY").unwrap_or_default().is_empty() {
+        return true;
+    }
+    let machine = layer.split('.').next().unwrap_or_default();
+    let files = family_files();
+    let Some(family) = files.first() else { return true };
+    family.get("parent").and_then(Value::as_str) == Some(machine) || forks(family).contains(&machine)
+}
+
 fn forks(family: &Value) -> Vec<&str> {
     let forks = family.get("forks").and_then(Value::as_array);
     forks.into_iter().flatten().filter_map(Value::as_str).collect()

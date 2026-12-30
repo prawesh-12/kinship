@@ -333,7 +333,10 @@ pub fn format(report: &TopReport, what_if: Option<f64>) -> String {
         format!("  {:>2} {:>6}  {:<28} {:<20} {}", "N", "share", "function", "library", "improve?"),
     ];
     for (number, line) in report.lines.iter().take(SHOWN).enumerate() {
-        let library = Path::new(&line.file).file_name().map_or_else(|| line.file.clone().into(), |name| name.to_string_lossy());
+        let name = |file: &str| Path::new(file).file_name().map_or_else(|| file.to_string(), |name| name.to_string_lossy().into_owned());
+        // A program may lie on the disk twice, as git does.
+        let is_twice = report.lines.iter().any(|other| other.file != line.file && name(&other.file) == name(&line.file));
+        let library = if is_twice { line.file.clone() } else { name(&line.file) };
         let mut name = line.function.clone().unwrap_or_else(|| format!("+{:#x}", line.offset));
         if line.suspect {
             name.push_str(" ?");

@@ -423,8 +423,9 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 }
             }
             let mut entries = kinship::status::inspect(&control, &records, id.as_deref())?;
-            if let Some(id) = &id {
-                ensure!(!entries.is_empty(), "unknown improvement id: {id}");
+            match &id {
+                Some(id) => ensure!(!entries.is_empty(), "unknown improvement id: {id}"),
+                None => entries.retain(|entry| kinship::scout::is_in_the_named_family(&entry.parent)),
             }
             let asleep = kinship::status::count_asleep()?;
             for entry in &mut entries {
@@ -451,11 +452,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             output::show(json, &serde_json::json!({ "withdrawn": gone }), |_| {
                 let mut text = format!("no running machine has a door of {id} any more, after {took:.1} s");
                 for one in &gone {
-                    let dir = kinship::apply::improvement_dir(one);
-                    let dir = dir.display();
-                    text += &format!(
-                        "\n{one} is withdrawn. Again: kinship apply {dir}/card.json {dir}/new.bin --verdict {dir}/verdict.json"
-                    );
+                    text += &format!("\n{one} is withdrawn. Again: kinship share {one} 100");
                 }
                 text
             })?;

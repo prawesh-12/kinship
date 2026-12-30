@@ -78,7 +78,6 @@ for id in "${running[@]}"; do before[$id]="$(number "$id" total)"; done
 
 part "1. Coding agents' machines, all forks of one: each installs packages, clones, unpacks and tests, in its own order"
 table
-echo "The same eight tasks take $(same_tasks "${running[0]}" | tee "$work/slow") s of processor time in one of them."
 
 part "2. Where do all of them spend their time?"
 show top --seconds 15 | head -9 | tee "$work/top"
@@ -129,15 +128,18 @@ if [ -f "$HOME/family-rl.json" ]; then
 fi
 for name in "${others[@]}"; do in_family "$name" only 0; done
 only "$AWAKE"
-echo
-echo "The same eight tasks took $(cat "$work/slow") s, and take $(same_tasks "${running[0]}" | tee "$work/fast") s now."
-jq -en "$(cat "$work/fast") < $(cat "$work/slow") * 0.97" > /dev/null || fail "the tasks are not faster"
 
-part "7. One command takes it back, one gives it again"
-show withdraw "$id" | head -1
+part "7. One command takes it back, one gives it again. What it gains: the same tasks with it, without it, and with it"
+mapfile -t both < <("$K" status --json | jq -r '.[] | select(.share > 0) | .id')
+with="$(same_tasks "${running[0]}")"
+for one in "${both[@]}"; do show withdraw "$one" | head -1; done
 for one in "${running[@]}"; do expect "$id" "$one" not_chosen; done
-show share "$id" 100
+without="$(same_tasks "${running[0]}")"
+for one in "${both[@]}"; do show share "$one" 100; done
 for one in "${running[@]}"; do expect "$id" "$one" has_it; done
+again="$(same_tasks "${running[0]}")"
+echo "Eight tasks of an agent take $with s of processor time with it, $without s without it, and $again s with it again."
+jq -en "($with + $again) / 2 < $without * 0.97" > /dev/null || fail "the tasks are not faster"
 table
 
 part "8. Judging goes on, on calls that nobody has seen yet"

@@ -22,7 +22,7 @@ What was replaced:
 
 | Function | Of | Who has the time | Faster, on live calls | Written by |
 |---|---|---|---|---|
-| `sha1_process` | git | 20% of the agents' time | 1.1 to 1.3 times | Claude, 2,496 bytes |
+| `sha1_process` | git | 20% of the agents' time | 1.1 to 1.3 times | Claude, 2,432 bytes |
 | `inflate_fast` | zlib | 7% of the agents', 5% of the data family's | 1.2 to 1.7 times | Claude, 1,392 bytes |
 | `longest_match` | zlib | 11% of the data family's | 1.1 to 1.3 times | Claude, 402 bytes |
 | `crc32_z`, `adler32_z` | zlib | under 1% of either | 2.4 and 3.3 times | Claude, 784 and 928 bytes |
@@ -185,29 +185,33 @@ The tool only reads family machines. It changes them through records that the wo
 You need Linux on x86-64 with KVM and QEMU, 8 GB of free memory and 60 GB of disk. The host module is loaded in a VM only. On your own computer:
 
 ```bash
-# Put this repository at virtax/kinship, on the branch with our changes. The path must have no spaces.
+# Our branch of virtax, and this repository inside of it. The path must have no spaces.
+git clone --branch kinship @VIRTAX@ virtax
+git clone @KINSHIP@ virtax/kinship
 cd virtax/kinship
-demo/vm/start.sh                                  # a VM, reached with demo/vm/kin
+demo/vm/start.sh                                  # a VM in ~/kinship/vm, or in the folder that LAB names
 demo/vm/kin 'sudo apt-get update -q && sudo apt-get install -yq jq rsync build-essential binutils zstd xz-utils zlib1g-dev'
 demo/vm/sync.sh                                   # copies the source into the VM
 ```
 
-Then in the VM (`demo/vm/kin` opens a shell):
+The VM's disk grows to about 25 GB. Then in the VM (`demo/vm/kin` opens a shell there):
 
 ```bash
 cd ~/virtax
 kinship/demo/vm/install.sh                        # virtax 0.1.23, pinned
-./setup && . ~/.cargo/env                         # virtax's own tools: Rust, Zig, Go, clang
+./setup; . ~/.cargo/env                           # virtax's own tools: Rust, Zig, Go, clang. 8 minutes
 kinship/demo/vm/build.sh                          # our worker, vmm and module, about 5 minutes
 kinship/demo/vm/build.sh kinship kinship-twin
 kinship/demo/vm/swap.sh ours                      # puts them in place. swap.sh release goes back
-kinship/demo/family.sh 5 agent                    # one parent, five forks that work as coding agents do
+kinship/demo/family.sh 5 agent                    # one parent, five forks that work as coding agents do. 2 minutes
 kinship/demo/family.sh 3 data                     # web pages to clean text
 kinship/demo/family.sh 1 rl                       # the image that rollouts are made of
-kinship/demo/demo.sh                              # the story in eight parts. --auto checks each part
+kinship/demo/demo.sh                              # the story in eight parts. --auto checks each part, in 12 minutes
 ```
 
-If `./setup` stops at `virtme-ng` with a hash that does not match, go on with `./setup --go-modules`: only virtax's own kernel tests need that package.
+If `./setup` ends with a Python package whose hash does not match, and says that "someone may have tampered with them", it has not installed that package. Only virtax's own kernel tests need it. Go on with `./setup --go-modules; . ~/.cargo/env`.
+
+The whole loop with no hand on it is `$K cycle --rounds 2 --spread --with 'COMMAND'`. On the agents' family it took 58 minutes with Claude: it found git's SHA-1 and then `inflate_fast`, refused one version that was right but hardly faster, gave out both functions, spread them to the other families, and judged all of it again. [What it said on the way](demo/results/cycle-agents.jsonl).
 
 To have a model write the versions, run `demo/vm/brain.py` on your computer, with Claude Code installed, and `demo.sh --model` in the VM. Any command will do that reads a task and answers with C.
 
@@ -220,13 +224,14 @@ $K rollout CARD TRY                               # to 5, 25 and 100% of the fam
 $K spread at_374dc0-1                             # to every other family
 $K status                                         # what every machine has, read from its memory
 $K withdraw at_374dc0-1                           # and back
+$K share at_374dc0-1 100                          # and again
 # Goes on judging what is given out, on fresh calls, and takes it back at the first that differs:
 sudo systemd-run --unit kinship-watch --collect --property=Restart=on-failure --property=SuccessExitStatus=130 $K watch --every 10m
 ```
 
 The checks: `demo/family-check.sh` (every way to come to an improvement), `demo/load.sh 10` (ten minutes of giving and taking), `demo/measure_work.py OUT agent` (whole jobs), `demo/rollouts.py` (rollouts a minute).
 
-The checksum family is `family.sh 10`, without a second word. Its demo is `demo-checksums.sh`, its numbers come from `demo/measure.py OUT`, and `kinship cycle` improves both of its functions in one run with no hand on it: [what it said on the way](demo/results/cycle.jsonl).
+The checksum family is `family.sh 10`, without a second word. Its demo is `demo-checksums.sh`, its numbers come from `demo/measure.py OUT`, and `kinship cycle` improves both of its functions in one run: [what it said on the way](demo/results/cycle.jsonl).
 
 ## What existed before
 
