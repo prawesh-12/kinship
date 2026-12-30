@@ -265,6 +265,34 @@ fn hides<'a>(records: &'a [Record], record: &Record) -> Option<&'a Record> {
     })
 }
 
+/// Makes the layers of `id` again that this server's module does not have, from what the record says of every byte. The
+/// pool drops a layer that no machine has, and a restart empties the module: then only the record is left.
+pub fn restore(control: &Control, records: &[Record], id: &str) -> anyhow::Result<()> {
+    let record = records.iter().find(|one| one.id == id).with_context(|| format!("unknown improvement id: {id}"))?;
+    let machines = host::machines()?;
+    let Some(relative) = machines.values().find(|region| region.under.contains(&record.parent)) else {
+        // Nobody here needs them now, and there is nothing to make them over.
+        return Ok(());
+    };
+    let mut below: Vec<String> = relative.under.iter().filter(|layer| !layer.starts_with("kin-")).cloned().collect();
+    below.truncate(below.iter().position(|layer| *layer == record.parent).map_or(0, |at| at + 1));
+    let mut lower: Vec<&Record> = records.iter().filter(|one| one.parent == record.parent && one.order <= record.order).collect();
+    lower.sort_by_key(|one| one.order);
+    for one in lower {
+        // Of a lower one, the code always, and the door where this one was made over it.
+        let has_door = one.id == record.id || record.rests_on.contains(&one.id);
+        for layer in one.layers.iter().take(if has_door { 2 } else { 1 }) {
+            if control.holds(&layers::layer_name(layer)?)?.is_err() {
+                let edits: Vec<_> = one.stones.iter().chain(&one.edits).filter(|edit| edit.layer == *layer).collect();
+                layers::build(control, record.size, &below, layer, &edits).with_context(|| format!("making {layer} again"))?;
+                eprintln!("{layer} was nowhere on this server, and is made again from its record");
+            }
+            below.push(layer.clone());
+        }
+    }
+    Ok(())
+}
+
 /// Update an existing record's share (0–100) and wait for relatives to converge.
 pub async fn set_share(control: &Control, id: &str, share: u8) -> anyhow::Result<(usize, usize, f64)> {
     if share == 0 {
@@ -278,6 +306,7 @@ pub async fn set_share(control: &Control, id: &str, share: u8) -> anyhow::Result
     if let Some(higher) = hides(&records, &records[at]) {
         bail!("{} was made while {id} was withdrawn, and hides it: apply the code of {id} again", higher.id);
     }
+    restore(control, &records, id)?;
     records[at].share = share.min(100);
     record::keep(Path::new(RECORDS), &records[at])?;
     let mut settled = wait_settled(control, id, Duration::from_secs(60))?;

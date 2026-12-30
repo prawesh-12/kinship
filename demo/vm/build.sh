@@ -27,6 +27,10 @@ if [ $# -gt 0 ]; then
     exec cargo build --release "${@/#/-p=}"
 fi
 
+# cargo does not see that another Linux runs than the module was built for.
+if [ -f target/release/virtax_host.ko ] && [[ "$(modinfo -F vermagic target/release/virtax_host.ko)" != "$(uname -r) "* ]]; then
+    cargo clean --release -p virtax-host-module
+fi
 cargo build --release -p virtax-worker -p virtax-vmm
 
 # The host module is compiled by virtax-host-module's build.rs for the running kernel.

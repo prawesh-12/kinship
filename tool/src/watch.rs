@@ -49,6 +49,12 @@ pub async fn once(control: &Control, ids: &[String], calls: usize, json: bool) -
     for record in records.iter().filter(|one| one.share > 0 && (ids.is_empty() || ids.contains(&one.id))) {
         by_parent.entry(&record.parent).or_default().push(record);
     }
+    for record in by_parent.values().flatten() {
+        // Without them the machines go on without the improvement, which is no reason to judge none.
+        if let Err(why) = apply::restore(control, &records, &record.id) {
+            eprintln!("{}: {why:#}", record.id);
+        }
+    }
     let mut state = load();
     let mut codes = Vec::new();
     for (parent, open) in by_parent {

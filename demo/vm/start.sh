@@ -92,16 +92,29 @@ qemu-system-x86_64 \
     -pidfile "$PID_FILE" \
     -daemonize
 
-# Wait until SSH and cloud-init are ready. It has done its work then: at a restart it would find nobody who tells it who
-# the VM is, and give it new keys.
-for _ in $(seq 90); do
-    if ssh -F ssh_config -o ConnectTimeout=3 kin \
-        'cloud-init status --wait > /dev/null; sudo touch /etc/cloud/cloud-init.disabled; uname -r' 2>/dev/null; then
-        echo "The VM is up: ssh -F ${VM_DIR}/ssh_config kin"
-        exit 0
-    fi
-    sleep 2
-done
+until_it_answers() {
+    for _ in $(seq 90); do
+        ssh -F ssh_config -o ConnectTimeout=3 kin 'cloud-init status --wait > /dev/null; uname -r' 2> /dev/null && return
+        sleep 2
+    done
+    echo "The VM did not answer in time. Check ${VM_DIR}/console.log" >&2
+    exit 1
+}
 
-echo "The VM did not answer in time. Check ${VM_DIR}/console.log" >&2
-exit 1
+until_it_answers
+if [ ${#seed_args[@]} -gt 0 ]; then
+    echo "It is new: its Linux is brought up to date and started again, about 2 minutes."
+    # Our host module is for one Linux. So the newest comes first, and none after it.
+    # cloud-init has done its work: at a restart it would find nobody who tells it who the VM is, and give it new keys.
+    ssh -F ssh_config kin 'set -e
+        sudo systemctl disable --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer 2> /dev/null
+        export DEBIAN_FRONTEND=noninteractive
+        sudo -E apt-get update -q
+        sudo -E apt-get dist-upgrade -yq
+        sudo -E apt-get install -yq jq rsync build-essential binutils zstd xz-utils zlib1g-dev
+        sudo touch /etc/cloud/cloud-init.disabled' > prepared.log 2>&1 || { tail -5 prepared.log >&2; exit 1; }
+    ssh -F ssh_config kin 'sudo reboot' 2> /dev/null || true
+    sleep 5
+    until_it_answers
+fi
+echo "The VM is up: ssh -F ${VM_DIR}/ssh_config kin"

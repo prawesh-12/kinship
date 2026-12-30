@@ -152,6 +152,7 @@ This picture is that same checksum loop. It shows the delivery, and not what a r
 - **Wrong versions are caught.** Three were made by hand. Judged 10 times each on 300 calls, `wrong-late` and `wrong-tail` fell within 8 calls, every time. `wrong-final` is wrong in about 1 call of 100, and is the reason to go on judging: 9 of 10 judgements caught it, at about the 100th call, and **one did not**.
 - **One was given out on purpose.** We forced `wrong-final` past the judge to every machine. `watch` found it in its first round and took it back by itself. A rollout of another wrong one stopped at its first machine.
 - **Every way to come to an improvement was tried:** running, asleep, a new fork of the old point, a fork of an improved fork, after a restart of the worker, and the withdrawal in each case.
+- **After a crash of the server** (ours ran out of memory once, by our own tests) two layers were nowhere any more: no machine had them at that moment. The tool now makes such layers again from their record, which has every byte.
 - **Two servers:** in a cluster of two workers with one pool, a machine on the second got the improvement 0.1 s after the record was there, and lost it the same way. One that moved from server to server while it worked kept it. When we told the second server that its processor lacks AVX-512, and the code needs it, the worker took it out of every machine there. `demo/vm/two-servers.sh` builds that cluster.
 - **Load tests.** 30 minutes on each family, with machines put to sleep and woken in between: the agents' improvements given and taken 3,360 times, the data family's 7,047 times, the checksums' 8,342 times. No wrong result, no restart, and no door open for longer than 3.4 s after it was withdrawn.
 - **What these tests found, and we fixed:** a door that was not safe to take out (one crash after 974 removals), a withdrawal that waited a minute when the storage pool was full, one that waited 37 s for a slow disk, and the worst: our own tool, which mends machines that have their own copy of a page, once took a machine for such a one, wrote into it, and so hid later improvements from it.
@@ -190,7 +191,6 @@ git clone --branch kinship @VIRTAX@ virtax
 git clone @KINSHIP@ virtax/kinship
 cd virtax/kinship
 demo/vm/start.sh                                  # a VM in ~/kinship/vm, or in the folder that LAB names
-demo/vm/kin 'sudo apt-get update -q && sudo apt-get install -yq jq rsync build-essential binutils zstd xz-utils zlib1g-dev'
 demo/vm/sync.sh                                   # copies the source into the VM
 ```
 
