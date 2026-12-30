@@ -58,11 +58,11 @@ int main(void) {
             calls++;
             found += a > old.prev_length;
             if ((a != b) || memcmp(&old, &new, sizeof old)) {
-                printf("different after %lu calls: length %u, not %u; from %u, not %u\n", calls, b, a, new.match_start, old.match_start);
+                printf("wrong result after %lu calls: length %u instead of %u, start %u instead of %u\n", calls, b, a, new.match_start, old.match_start);
                 return 1;
             }
         }
     }
-    printf("%lu calls the same, %lu of them with a longer match\n", calls, found);
+    printf("%lu calls equal, %lu of them found a longer match\n", calls, found);
     return calls < 100000;
 }

@@ -6,5 +6,5 @@
   "size_argument": 2,
   "returns": "integer",
   "repeatable": true,
-  "about": "The Adler-32 checksum of RFC 1950 over len bytes, going on from adler. A null buf returns 1."
+  "about": "Computes the Adler-32 checksum of RFC 1950 over len bytes, continuing from adler. If buf is null, it returns 1."
 }

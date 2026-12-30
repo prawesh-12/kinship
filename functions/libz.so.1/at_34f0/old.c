@@ -1,5 +1,5 @@
-/* inflate_fast of zlib 1.3.1, (C) 1995-2017 Mark Adler, zlib licence. The structures are written as they lie in Ubuntu's
-   build, with what the function does not use left out. */
+/* inflate_fast of zlib 1.3.1, (C) 1995-2017 Mark Adler, zlib licence. The structures have the same layout as in
+   Ubuntu's build. Fields that the function does not use are left out. */
 #include <stdint.h>
 
 typedef struct {
@@ -41,8 +41,8 @@ typedef struct {
     struct inflate_state *state;/* 56 */
 } z_stream;
 
-/* On entry: mode is LEN, avail_in >= 6, avail_out >= 258, start >= avail_out, bits < 8. `start` is what avail_out was when
-   inflate() was called: earlier output than that lies in the window. */
+/* On entry: mode is LEN, avail_in >= 6, avail_out >= 258, start >= avail_out, bits < 8. `start` is the value of
+   avail_out when inflate() was called. Output from before that call is in the window. */
 void inflate_fast(z_stream *strm, unsigned start) {
     struct inflate_state *state;
     const unsigned char *in;      /* local strm->next_in */

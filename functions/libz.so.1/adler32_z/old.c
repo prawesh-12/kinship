@@ -1,4 +1,4 @@
-/* After adler32_z of zlib 1.3.1, (C) 1995-2024 Mark Adler, zlib licence. Shortened, the same behaviour. */
+/* Based on adler32_z of zlib 1.3.1, (C) 1995-2024 Mark Adler, zlib licence. Shortened, with the same behaviour. */
 #include <stddef.h>
 #include <stdint.h>
 

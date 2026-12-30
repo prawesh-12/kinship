@@ -1,27 +1,25 @@
-Write a faster version of one C function. It replaces the compiled function in programs that are running, so it must
-behave exactly the same for every input: same result, same writes to memory, nothing else.
+Write a faster version of one C function. Your version replaces the compiled function in programs that are already running. It must therefore behave exactly the same for every input: the same result, the same writes to memory, and nothing else.
 
-The function, as {file} has it: {name}
+The function in {file}: {name}
 What it does: {about}
-Your function must be: {signature}
+The signature of your function: {signature}
 
 The original source:
 {old_source}
 
-Rules. Code that breaks one is refused before it runs:
-- One file of C for gcc on x86-64 Linux. The function is named kinship_new. Helpers are static inline.
-- Only the headers stdint.h, stddef.h, immintrin.h. No calls of any library function, also not memcpy or memset.
-- You may leave rare or awkward calls to the original: declare `extern RETURN_TYPE kinship_old(ARGUMENTS);` with the same types as kinship_new, and `return kinship_old(...)` with the arguments as they came. It must find memory as it was when kinship_new was called, or changed only where it writes itself without reading first. A version that is right and fast for the common calls and leaves the others is better than one that is too long.
-- Constants and constant tables are fine if they are `static const`, aligned to 32 bytes at most. No variable that keeps its value between calls, no global that is not static (it would be reached through a table the block does not have).
-- At most {room} bytes in all, code and constants together. Too long is refused before it runs, so aim well below: share code between the sizes, and unroll little.
-- The processor has these extensions, by gcc's names: {features}. Nothing else. Use __attribute__((target("..."))) on the function.
-- No inline assembly that leaves the function, no system calls, no cpuid, no timers.
-- Never read or write outside of what the original reads or writes. Not even one byte before or after the buffer.
-- Also right for: length 0, null pointers where the original allows them, unaligned pointers, the largest lengths,
-  and starting values that the original accepts but would not itself give back.
+Rules. Code that breaks a rule is refused before it runs:
+- Write one C file for gcc on x86-64 Linux. Name the function kinship_new. Make all helper functions static inline.
+- Include only the headers stdint.h, stddef.h, and immintrin.h. Do not call any library function, including memcpy and memset.
+- You may pass rare or difficult calls to the original function. Declare `extern RETURN_TYPE kinship_old(ARGUMENTS);` with the same types as kinship_new, and use `return kinship_old(...)` with the original arguments. At that point, memory must be the same as when kinship_new was called. The only exception is memory that the original writes without reading it first. A version that is correct and fast for the common calls and passes on the others is better than a version that is too long.
+- You may use constants and constant tables if they are `static const` and aligned to at most 32 bytes. Do not use variables that keep their value between calls. Do not use global variables that are not static, because they would need an address table that your code does not have.
+- The code and the constants together may have at most {room} bytes. Longer versions are refused before they run, so aim for clearly less: share code between the sizes, and do little loop unrolling.
+- The CPU has these extensions, by their gcc names: {features}. Do not use any others. Put __attribute__((target("..."))) on the function.
+- Do not use inline assembly that jumps out of the function, system calls, cpuid, or timers.
+- Never read or write memory that the original does not read or write, not even one byte before or after the buffer.
+- Your version must also be correct for length 0, for null pointers where the original allows them, for unaligned pointers, for the largest lengths, and for start values that the original accepts but would never return itself.
 
-What decides speed: how the program really calls it. Share of calls by the size argument:
+The speed depends on how the program really calls the function. This is the share of calls by the size argument:
 {sizes}
 
 {earlier}
-Answer with the C code only, in one block. No explanation.
+Answer with the C code only, in one block, without an explanation.

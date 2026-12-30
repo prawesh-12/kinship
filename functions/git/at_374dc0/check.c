@@ -100,7 +100,7 @@ static int same(const void *block, const char *what) {
     sha1_process(&old, block);
     kinship_new(&new, block);
     if (!memcmp(&old, &new, sizeof old)) return 1;
-    printf("different: %s\n", what);
+    printf("wrong result for %s\n", what);
     return 0;
 }
 
@@ -109,7 +109,7 @@ static int finds(const unsigned char *file, size_t size, const char *name) {
     SHA1DCInit(&old);
     for (size_t at = 0; at < size; at += 64)
         if (!same(file + at, name)) return 0;
-    if (!new.found_collision) printf("not found: the collision in %s\n", name);
+    if (!new.found_collision) printf("did not detect the collision in %s\n", name);
     return new.found_collision;
 }
 
@@ -134,6 +134,6 @@ int main(void) {
         ubc_check(old.m1, &mask);
         rare += mask != 0;
     }
-    printf("%lu blocks the same, %lu of them with the rare part, and four published collisions found\n", blocks, rare);
+    printf("%lu blocks equal, %lu of them used the rare code, and all four published collisions were detected\n", blocks, rare);
     return rare < 1000;
 }

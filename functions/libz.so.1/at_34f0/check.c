@@ -122,12 +122,12 @@ int main(void) {
                 : memcmp(out[0] + at, out[1] + at, room + written) ? "the output"
                 : memcmp(ring, seen_window, WINDOW) ? "the window" : 0;
             if (what) {
-                printf("different after %lu calls, with %u bytes of input and room for %u: %s\n", calls, have, room, what);
+                printf("wrong result after %lu calls, with %u bytes of input and space for %u bytes of output: %s\n", calls, have, room, what);
                 return 1;
             }
         }
     }
-    printf("%lu calls the same, %lu bytes, of them stopped at an end of the buffers %lu, at the end of a block %lu, with an error %lu\n",
+    printf("%lu calls equal, %lu bytes written. Calls that stopped at the end of a buffer: %lu, at the end of a block: %lu, with an error: %lu\n",
            calls, bytes, ends[0], ends[1], ends[2]);
     return calls < 10000 || !ends[0] || !ends[1] || !ends[2];
 }

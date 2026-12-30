@@ -1,5 +1,6 @@
-/* From sha1dc as git 2.53.0 has it, (C) 2017 Marc Stevens and Dan Shumow, MIT licence: see reference/LICENSE.txt. The
-   steps are written as a loop here, and what follows a possible collision is left out: that is in reference/. */
+/* Based on sha1dc as used in git 2.53.0, (C) 2017 Marc Stevens and Dan Shumow, MIT licence: see reference/LICENSE.txt.
+   The steps are written as a loop here. The code that handles a possible collision is not included. It is in
+   reference/. */
 #include <stdint.h>
 #include <stddef.h>
 
@@ -315,7 +316,7 @@ if (mask) {
 
 static uint32_t rotate_left(uint32_t x, int n) { return x << n | x >> (32 - n); }
 
-/* The variables take turns: at step t, v[(5 - t % 5) % 5] is what SHA-1 calls a, the next b, and so on. */
+/* The variables rotate: at step t, v[(5 - t % 5) % 5] is what SHA-1 calls a, the next one is b, and so on. */
 static void sha1_compression_states(uint32_t ihv[5], const uint32_t m[16], uint32_t W[80], uint32_t states[80][5])
 {
     uint32_t v[5] = { ihv[0], ihv[1], ihv[2], ihv[3], ihv[4] };
@@ -346,8 +347,9 @@ static void sha1_process(SHA1_CTX *ctx, const uint32_t block[16])
         if (ctx->ubc_check)
             ubc_check(ctx->m1, &mask);
         if (mask != 0) {
-            /* A known attack is possible: for each such one the block is computed again with that attack's difference,
-               into m2 and ihv2, with tables of 11 KB. Leave these blocks to kinship_old. */
+            /* A known attack is possible. For each such attack, the original computes the block again with that
+               attack's difference, and writes m2 and ihv2. This needs tables of 11 KB. Pass these blocks to
+               kinship_old. */
         }
     }
 }

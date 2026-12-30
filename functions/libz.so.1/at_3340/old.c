@@ -1,5 +1,5 @@
-/* longest_match of zlib 1.3.1, (C) 1995-2024 Jean-loup Gailly and Mark Adler, zlib licence. Shortened: the state has only
-   what the function uses, at its places in Ubuntu's build. */
+/* longest_match of zlib 1.3.1, (C) 1995-2024 Jean-loup Gailly and Mark Adler, zlib licence. Shortened: the state
+   contains only the fields that the function uses, at the same offsets as in Ubuntu's build. */
 #include <stdint.h>
 
 typedef struct {
@@ -8,12 +8,12 @@ typedef struct {
     unsigned w_bits;
     unsigned w_mask;            /* 0x58 */
     unsigned unused2;
-    unsigned char *window;      /* 0x60: 2 * w_size bytes, and initialised at least 258 bytes behind the data */
+    unsigned char *window;      /* 0x60: 2 * w_size bytes, and initialised for at least 258 bytes after the data */
     unsigned long window_size;
     uint16_t *prev;             /* 0x70: w_size entries */
     unsigned char unused3[0xac - 0x78];
     unsigned strstart;          /* 0xac */
-    unsigned match_start;       /* 0xb0: the one thing that is written */
+    unsigned match_start;       /* 0xb0: the only field that is written */
     unsigned lookahead;         /* 0xb4 */
     unsigned prev_length;       /* 0xb8 */
     unsigned max_chain_length;  /* 0xbc */
@@ -38,11 +38,12 @@ unsigned longest_match(deflate_state *s, unsigned cur_match) {
         nice_match = (int)s->lookahead;
     do {
         unsigned char *match = s->window + cur_match;
-        /* The two bytes at the end of the best match so far, and the first two, must be the same. */
+        /* The last two bytes of the best match so far, and the first two bytes, must be equal. */
         if (*(uint16_t *)(match + best_len - 1) != *(uint16_t *)(scan + best_len - 1) ||
             *(uint16_t *)match != *(uint16_t *)scan)
             continue;
-        /* The third is, since the hash is. Bytes behind the lookahead are compared too, up to MAX_MATCH. */
+        /* The third byte is equal too, because the hash is equal. Bytes after the lookahead are also compared, up to
+           MAX_MATCH. */
         int len = 3;
         while (len < MAX_MATCH && scan[len] == match[len])
             len++;

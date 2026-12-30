@@ -6,5 +6,5 @@
   "size_argument": 2,
   "returns": "integer",
   "repeatable": true,
-  "about": "The CRC-32 of zlib, gzip and PNG (reflected polynomial 0xEDB88320) over len bytes, going on from crc. A null buf returns 0. The bits of crc above 32 are to be handled as the original does."
+  "about": "Computes the CRC-32 of zlib, gzip, and PNG (reflected polynomial 0xEDB88320) over len bytes, continuing from crc. If buf is null, it returns 0. Handle the bits of crc above bit 31 exactly as the original does."
 }

@@ -1,9 +1,9 @@
-/* After crc32_z of zlib 1.3.1, (C) 1995-2024 Mark Adler, zlib licence. Shortened, the same behaviour, without its tables. */
+/* Based on crc32_z of zlib 1.3.1, (C) 1995-2024 Mark Adler, zlib licence. Shortened, with the same behaviour, and
+   without its tables. */
 #include <stddef.h>
 #include <stdint.h>
 
-/* Standard reflected CRC-32 polynomial: 0xEDB88320.
- * Table of the usual 256-entry CRC-32 is used by the original. */
+/* The standard reflected CRC-32 polynomial is 0xEDB88320. The original uses lookup tables for it. */
 unsigned long crc32_z(unsigned long crc, const unsigned char *buf, size_t len) {
     if (buf == NULL) {
         return 0;
