@@ -57,14 +57,14 @@ pub enum Outcome {
 }
 
 /// Why a call cannot be judged when two runs of the original disagree. One such call makes the whole verdict unusable.
-pub const OLD_DIFFERS: &str = "old against old differs";
+pub const OLD_DIFFERS: &str = "two runs of the original differ";
 
 fn describe_stop(stop: &Stop) -> String {
     match stop {
         Stop::Returned => "returned".into(),
         Stop::Time => "time limit exceeded".into(),
-        Stop::Device(w) => format!("used a device: {w}"),
-        Stop::Missing(p) => format!("missing page {p}"),
+        Stop::Device(w) => format!("it used a device: {w}"),
+        Stop::Missing(p) => format!("page {p} is missing"),
         Stop::Crashed(w) => format!("crashed: {w}"),
     }
 }
@@ -112,7 +112,7 @@ pub fn judge_on_tape(
         return Ok(new
             .iter()
             .map(|_| Outcome::CannotJudge {
-                why: "could not read return address".into(),
+                why: "cannot read the return address".into(),
             })
             .collect());
     };
@@ -131,7 +131,7 @@ pub fn judge_on_tape(
         run_once_on_demand(&kvm, call, ret_addr, tape, old, limits)?;
     if !matches!(old_ran2.stop, Stop::Returned) {
         let why = format!(
-            "the original did not finish on repeat: {}",
+            "the original did not finish the second time: {}",
             describe_stop(&old_ran2.stop)
         );
         return Ok(new

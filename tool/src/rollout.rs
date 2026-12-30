@@ -45,7 +45,7 @@ pub async fn rollout(control: &Control, card: &Card, dir: &Path, plan: &Plan<'_>
         let raw = std::fs::read(&verdict).with_context(|| format!("reading {}", verdict.display()))?;
         let found: Verdict = serde_json::from_slice(&raw).with_context(|| format!("parsing {}", verdict.display()))?;
         if let Err(why) = found.gain() {
-            bail!("not worth giving out: {why}");
+            bail!("this version is not worth rolling out: {why}");
         }
         judged = found.judged;
     }
@@ -87,7 +87,7 @@ async fn steps(control: &Control, card: &Card, id: &str, plan: &Plan<'_>, mut ju
     let mut had_share = 0;
     for (number, step) in plan.steps.iter().enumerate() {
         let records = apply::load_all_records()?;
-        let record = records.iter().find(|one| one.id == id).context("its record is gone")?;
+        let record = records.iter().find(|one| one.id == id).context("the record of this improvement was removed")?;
         let relatives = scout::relatives(&record.parent)?;
         let used = reaching(&records, record, &relatives, *step);
         let now = reached(&records, record, &relatives, used);
@@ -98,7 +98,7 @@ async fn steps(control: &Control, card: &Card, id: &str, plan: &Plan<'_>, mut ju
         }
         had = now;
         if used == 100 && judged < BEFORE_ALL {
-            eprintln!("{id}: {judged} calls judged so far, and {BEFORE_ALL} are needed before all get it");
+            eprintln!("{id}: {judged} calls judged so far. {BEFORE_ALL} are needed before every machine gets it");
             let (verdict, from) = judge_again(control, card, &records, record, (BEFORE_ALL - judged).max(capture::LEAST_CALLS), last.as_deref()).await?;
             last = from;
             judged += passed(id, had_share, &verdict)?;
@@ -107,17 +107,17 @@ async fn steps(control: &Control, card: &Card, id: &str, plan: &Plan<'_>, mut ju
 
         let (has_it, running, seconds) = apply::set_share(control, id, used).await?;
         apply::log(id, "rollout", "share", json!({ "share": step, "used": used }))?;
-        eprintln!("{id}: share {used}: {has_it} of {running} running machines, after {seconds:.1} s");
-        ensure!(has_it > 0, "no machine has it, though {used} of 100 should: kinship status {id}");
+        eprintln!("{id}: at {used}%, {has_it} of {running} running machines have it, after {seconds:.1} s");
+        ensure!(has_it > 0, "no machine has it, although the share is {used}%. To see why, run: kinship status {id}");
 
         let records = apply::load_all_records()?;
-        let record = records.iter().find(|one| one.id == id).context("its record is gone")?;
+        let record = records.iter().find(|one| one.id == id).context("the record of this improvement was removed")?;
         let until = Instant::now() + Duration::from_secs(plan.minutes * 60);
         loop {
             let bad = before.compare(control, &records, id, plan.check)?;
             if !bad.is_empty() || Instant::now() >= until {
                 apply::log(id, "rollout", "health", json!({ "bad": bad }))?;
-                ensure!(bad.is_empty(), "at share {used}: {}", bad.join("; "));
+                ensure!(bad.is_empty(), "at {used}%: {}", bad.join("; "));
                 break;
             }
             tokio::time::sleep(Duration::from_secs(15)).await;
@@ -138,10 +138,10 @@ fn passed(id: &str, share: u8, verdict: &Verdict) -> anyhow::Result<usize> {
     apply::log(id, "rollout", "judged", json!({ "verdict": file, "accepted": verdict.accepted, "calls": verdict.judged }))?;
     eprintln!("{}", verdict.text());
     if verdict.is_refused() {
-        bail!("at share {share}: {}", verdict.smallest_issue().map(|issue| issue.text()).unwrap_or_default());
+        bail!("at {share}%: {}", verdict.smallest_issue().map(|issue| issue.text()).unwrap_or_default());
     }
     if !verdict.accepted {
-        let told = format!("at share {share}: only {} of {} calls were judged", verdict.judged, verdict.calls);
+        let told = format!("at {share}%: only {} of {} calls could be judged", verdict.judged, verdict.calls);
         return Err(CannotJudge(told).into());
     }
     Ok(verdict.judged)

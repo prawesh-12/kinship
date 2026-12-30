@@ -62,7 +62,7 @@ pub fn ask(scout: &Scout, base: &str) -> anyhow::Result<Vec<Line>> {
     vx::inside(&scout.machine, &["chmod", "+x", "/tmp/kinship-atlas"])?;
     let raw = String::from_utf8_lossy(&vx::inside(&scout.machine, &["sh", "-c", EVERY_PAGE])?).into_owned();
     let lines = parse(&raw);
-    ensure!(!lines.is_empty(), "atlas found no code page in the scout");
+    ensure!(!lines.is_empty(), "the atlas helper found no code pages in the scout");
     let names = vx::inside(
         &scout.machine,
         &["sh", "-c", "for p in /proc/[0-9]*; do echo \"${p#/proc/} $(cat $p/comm 2>/dev/null)\"; done"],

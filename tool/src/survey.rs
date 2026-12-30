@@ -137,6 +137,6 @@ pub fn format(results: &[LibrarySurvey]) -> String {
             short, r.total_functions, r.can_have_door, r.judgeable_estimate, r.worth_it, r.room_bytes
         ));
     }
-    lines.push("judgeable is an estimate from the outside: no system call and no indirect jump, five calls deep".into());
+    lines.push("judgeable is an estimate from the instructions: no system calls and no indirect jumps, up to five calls deep".into());
     lines.join("\n")
 }

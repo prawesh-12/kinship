@@ -68,7 +68,7 @@ pub async fn once(control: &Control, ids: &[String], calls: usize, json: bool) -
                     watched.from.clone_from(from);
                     judge(control, &records, record, scout, calls, *skip).await
                 }
-                Err(why) => Err(anyhow::anyhow!("no scout: {why:#}")),
+                Err(why) => Err(anyhow::anyhow!("cannot create a scout: {why:#}")),
             };
             codes.push(settle(control, record, watched, judged, json).await?);
         }
@@ -135,7 +135,7 @@ async fn settle(
         json!({ "calls": calls, "accepted": false, "cannot_be_judged": true, "why": why }),
     )?);
     if watched.unjudged >= 3 {
-        eprintln!("WARNING: {id} could not be judged {} times in a row: a person must decide", watched.unjudged);
+        eprintln!("WARNING: {id} could not be judged {} times in a row. Decide yourself whether to keep it", watched.unjudged);
     }
     Ok(output::EXIT_CANNOT_JUDGE)
 }

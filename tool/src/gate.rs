@@ -37,10 +37,10 @@ pub struct GateReport {
 /// The CPU features that the code in `new_bin` needs, from the gate report next to it.
 pub fn needs(new_bin: &Path) -> anyhow::Result<Vec<String>> {
     let file = new_bin.with_file_name("gate.json");
-    let raw = fs::read(&file).with_context(|| format!("{}: the gate must have seen the code", file.display()))?;
+    let raw = fs::read(&file).with_context(|| format!("cannot read {}. Run the gate on this code first", file.display()))?;
     let report: GateReport = serde_json::from_slice(&raw).with_context(|| format!("parsing {}", file.display()))?;
     let code = fs::read(new_bin).with_context(|| format!("reading {}", new_bin.display()))?;
-    ensure!(report.sha256 == sha256_hex(&code), "{} is about other code: run the gate again", file.display());
+    ensure!(report.sha256 == sha256_hex(&code), "{} is for different code. Run the gate again", file.display());
     Ok(report.needs)
 }
 
@@ -55,7 +55,7 @@ fn guest_file(name: &str) -> anyhow::Result<PathBuf> {
     if fallback.is_file() {
         return Ok(fallback);
     }
-    bail!("could not locate {name} (set KINSHIP_HOME)")
+    bail!("could not find {name}. Set KINSHIP_HOME")
 }
 
 /// Runs a compiler tool for at most 20 seconds. Returns whether it succeeded, and its output.
@@ -66,9 +66,9 @@ fn run(tool: &mut Command) -> anyhow::Result<(bool, String)> {
 fn run_for(seconds: u32, tool: &mut Command) -> anyhow::Result<(bool, String)> {
     let mut timed = Command::new("timeout");
     timed.arg(seconds.to_string()).arg(tool.get_program()).args(tool.get_args());
-    let done = timed.output().with_context(|| format!("{:?} does not start", tool.get_program()))?;
+    let done = timed.output().with_context(|| format!("{:?} could not be started", tool.get_program()))?;
     if done.status.code() == Some(124) {
-        bail!("{:?} did not end within {seconds} s", tool.get_program());
+        bail!("{:?} did not finish within {seconds} s", tool.get_program());
     }
     let said = [done.stdout, done.stderr].concat();
     Ok((done.status.success(), String::from_utf8_lossy(&said).into_owned()))
@@ -259,7 +259,7 @@ fn check_code_instructions(
 
         match instr.flow_control() {
             FlowControl::IndirectBranch | FlowControl::IndirectCall => {
-                reasons.push(format!("it uses an indirect jump/call at {ip:#x}"));
+                reasons.push(format!("it uses an indirect jump or call at {ip:#x}"));
             }
             FlowControl::UnconditionalBranch
             | FlowControl::ConditionalBranch
@@ -270,7 +270,7 @@ fn check_code_instructions(
                     to_old.insert(instr.next_ip() as usize - 4);
                 } else if target >= code.len() as u64 {
                     reasons.push(format!(
-                        "branch/call at {ip:#x} targets {target:#x}, outside code ({:#x})",
+                        "the jump or call at {ip:#x} goes to {target:#x}, outside its own code ({:#x})",
                         code.len()
                     ));
                 }
@@ -279,7 +279,7 @@ fn check_code_instructions(
         }
 
         if instr.segment_prefix() == Register::FS || instr.segment_prefix() == Register::GS {
-            reasons.push(format!("it accesses thread memory (fs/gs) at {ip:#x}"));
+            reasons.push(format!("it uses thread-local memory (fs or gs) at {ip:#x}"));
         }
 
         // Refuse RIP-relative memory writes (would mutate embedded constants).
@@ -293,12 +293,12 @@ fn check_code_instructions(
                         | iced_x86::OpAccess::ReadWrite
                         | iced_x86::OpAccess::ReadCondWrite
                 ) {
-                    reasons.push(format!("it writes relative to rip at {ip:#x}"));
+                    reasons.push(format!("it writes to its own code or constants at {ip:#x}"));
                 }
                 let addr = instr.ip_rel_memory_address();
                 if addr >= total_len as u64 {
                     reasons.push(format!(
-                        "rip-relative reference at {ip:#x} targets {addr:#x}, outside block ({total_len:#x})"
+                        "the instruction at {ip:#x} refers to {addr:#x}, outside its own code and constants ({total_len:#x})"
                     ));
                 }
             }
@@ -309,7 +309,7 @@ fn check_code_instructions(
             if instr.op_kind(op) == OpKind::Memory
                 && matches!(instr.memory_segment(), Register::FS | Register::GS)
             {
-                reasons.push(format!("it accesses thread memory (fs/gs) at {ip:#x}"));
+                reasons.push(format!("it uses thread-local memory (fs or gs) at {ip:#x}"));
             }
         }
 
@@ -318,12 +318,12 @@ fn check_code_instructions(
                 continue;
             }
             let Some((_, flag)) = FEATURES.iter().find(|(known, _)| *known == feat) else {
-                reasons.push(format!("it needs {feat:?}, which the gate does not know"));
+                reasons.push(format!("it needs the CPU feature {feat:?}, which the gate does not support"));
                 continue;
             };
             needs.insert(flag.to_string());
             if cpu_flags.is_some_and(|there| !there.contains(*flag)) {
-                reasons.push(format!("it needs {flag}, the family does not have it"));
+                reasons.push(format!("it needs the CPU feature {flag}, which this family does not have"));
             }
         }
     }
@@ -331,7 +331,7 @@ fn check_code_instructions(
     // The jumps that door.rs will redirect must be exactly the real jumps. A constant that looks like one would be
     // changed by mistake.
     if door::to_original(bin).into_iter().collect::<BTreeSet<_>>() != to_old {
-        reasons.push(format!("a constant, or something other than a jump or call, holds the place of {OLD}"));
+        reasons.push(format!("the address of {OLD} is used outside of a jump or call"));
     }
     needs
 }
@@ -368,7 +368,7 @@ fn run_own_check(check: &Path, obj: &Path, reasons: &mut Vec<String>) -> anyhow:
         (true, _) => {}
         (false, said) => {
             let said: Vec<&str> = said.lines().take(3).collect();
-            reasons.push(format!("the function's own check failed: {}", said.join("; ")));
+            reasons.push(format!("the function's own test failed: {}", said.join("; ")));
         }
     }
     Ok(())
@@ -384,7 +384,7 @@ pub fn check(
     own_check: Option<&Path>,
 ) -> anyhow::Result<GateReport> {
     fs::create_dir_all(out_dir)
-        .with_context(|| format!("creating gate output dir {}", out_dir.display()))?;
+        .with_context(|| format!("creating the output folder {}", out_dir.display()))?;
 
     let source =
         fs::read_to_string(new_c).with_context(|| format!("reading {}", new_c.display()))?;
@@ -442,7 +442,7 @@ pub fn check(
         // constants depend on it.
         if section.kind() != SectionKind::Text && section.align() > MAX_ALIGN {
             reasons.push(format!(
-                "section {} has alignment {} (max {MAX_ALIGN}): use unaligned loads",
+                "section {} has alignment {} (maximum {MAX_ALIGN}). Use unaligned loads",
                 section.name().unwrap_or("?"),
                 section.align()
             ));
@@ -460,10 +460,10 @@ pub fn check(
                 let name = sym.name().unwrap_or("?");
                 if sym.is_undefined() && name == OLD {
                     if rtype != 2 && rtype != 4 {
-                        reasons.push(format!("{OLD} can only be called: it has no address to keep"));
+                        reasons.push(format!("{OLD} can only be called. Its address cannot be stored"));
                     }
                 } else if sym.is_undefined() {
-                    reasons.push(format!("it calls {name}, which is not there"));
+                    reasons.push(format!("it calls {name}, which is not available"));
                 } else if rtype != 2 && rtype != 4 {
                     reasons.push(format!(
                         "unsupported relocation type {rtype} for {name} (only PC32/PLT32 allowed)"
@@ -490,7 +490,7 @@ pub fn check(
         // The missing symbols were already reported.
         if reasons.is_empty() {
             let preview: String = ld_out.lines().take(20).collect::<Vec<_>>().join("\n");
-            reasons.push(format!("link failed (likely mutable static/global data):\n{preview}"));
+            reasons.push(format!("linking failed. The usual cause is a static or global variable that changes:\n{preview}"));
         }
         return finish(out_dir, reasons, 0, 0, BTreeSet::new(), room);
     }
@@ -510,7 +510,7 @@ pub fn check(
         }
     }
     if !has_entry_at_zero {
-        reasons.push("no function kinship_new at address 0".into());
+        reasons.push("there is no function named kinship_new".into());
     }
 
     // Extract raw flat binary.
@@ -533,7 +533,7 @@ pub fn check(
 
     let code_bytes = (code_end as usize).min(total_bytes);
     if code_bytes == 0 {
-        reasons.push("kinship_new has no length: it must be a function of C".into());
+        reasons.push("kinship_new has no size. It must be a C function".into());
     }
     let needs = check_code_instructions(&bin, code_bytes, cpu_flags, &mut reasons);
     if let Some(check) = own_check.filter(|_| reasons.is_empty()) {

@@ -31,8 +31,8 @@ pub fn read(tape: &mut Tape<'_>, state: &State, address: u64, length: usize) -> 
         let at = address.wrapping_add(bytes.len() as u64);
         let offset = (at % PAGE_SIZE as u64) as usize;
         let page = walk::translate(|page| tape.copy_page(page).ok().flatten(), sregs.cr3, sregs.cr4, at);
-        let page = tape.copy_page(page.context("what the card says a call changes is not in memory")?)?;
-        let page = page.context("what the card says a call changes is not in memory")?;
+        let page = tape.copy_page(page.context("the data listed under \"changes\" in the card is not in memory")?)?;
+        let page = page.context("the data listed under \"changes\" in the card is not in memory")?;
         bytes.extend_from_slice(&page[offset..PAGE_SIZE.min(offset + length - bytes.len())]);
     }
     Ok(bytes)
@@ -46,7 +46,7 @@ pub fn assemble(loop_va: u64, entry_va: u64, kept: &[Kept]) -> anyhow::Result<(V
     let mut reads = Vec::new();
     let mut values = Vec::new();
     for one in kept {
-        ensure!(one.bytes.len() % 4 == 0, "a card's changes come in steps of 4 bytes");
+        ensure!(one.bytes.len() % 4 == 0, "the size of each entry under \"changes\" in the card must be a multiple of 4 bytes");
         code.extend_from_slice(&[0x48, 0xbf]); // mov rdi, imm64
         code.extend_from_slice(&one.address.to_le_bytes());
         for (number, value) in one.bytes.chunks(8).enumerate() {
@@ -76,7 +76,7 @@ pub fn assemble(loop_va: u64, entry_va: u64, kept: &[Kept]) -> anyhow::Result<(V
     code.extend_from_slice(&back.to_le_bytes());
     let end = code.len();
     let from = PAGE_SIZE - values.len().min(PAGE_SIZE);
-    ensure!(end < from, "a call changes more than the timing loop has room for");
+    ensure!(end < from, "the data listed under \"changes\" in the card is too large for the timing loop");
     for (at, value) in reads {
         code[at..at + 4].copy_from_slice(&((from + value - at - 4) as i32).to_le_bytes());
     }
@@ -146,6 +146,6 @@ pub fn measure(
             *best = best.min(took);
         }
     }
-    ensure!(best.iter().all(|took| *took > 0.0), "a call is too short to be timed");
+    ensure!(best.iter().all(|took| *took > 0.0), "the call is too short to be timed");
     Ok(best)
 }

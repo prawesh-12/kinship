@@ -67,7 +67,7 @@ fn read_watch_calls(id: &str) -> u64 {
 fn now(control: &Control, region: &str, edit: &PageEdit) -> anyhow::Result<Vec<u8>> {
     let page = host::page(control, region, edit.page)?;
     let start = edit.offset as usize;
-    Ok(page.get(start..start + edit.new.len()).context("an edit runs over its page")?.to_vec())
+    Ok(page.get(start..start + edit.new.len()).context("an edit crosses the end of its page")?.to_vec())
 }
 
 fn has_new<'a>(control: &Control, region: &str, edits: impl IntoIterator<Item = &'a PageEdit>) -> anyhow::Result<bool> {
@@ -145,7 +145,7 @@ fn state(
 /// module, because the worker's state file is updated a moment after the memory. Writing into a machine that is only
 /// waiting for its layer would hide every later improvement from it.
 fn hides(control: &Control, record: &Record, region: &host::Region) -> anyhow::Result<bool> {
-    let regions = control.regions()?.context("this host module cannot list its regions")?;
+    let regions = control.regions()?.context("this kernel module cannot list its regions")?;
     let own = regions.iter().find(|one| one.region.to_string() == region.name).map(|one| one.own.to_string());
     let its_own = region.under.iter().skip_while(|layer| **layer != record.parent).skip(1);
     for layer in its_own.filter(|layer| !layer.starts_with("kin-")).cloned().chain(own) {
@@ -225,14 +225,14 @@ pub fn format(entries: &[RecordStatus]) -> String {
     let mut lines = Vec::new();
     for s in entries {
         lines.push(format!(
-            "{}   share {}   parent {}   by {}",
+            "{}   share {}%   parent {}   written by {}",
             s.id,
             s.share,
             &s.parent[..s.parent.len().min(12)],
             s.author
         ));
         lines.push(format!(
-            "  has it {}   going out {}   waiting {}   own copy {}   not chosen {}   has other {}   not known {}   asleep {} (of any family)",
+            "  active {}   being removed {}   waiting {}   own copy {}   not selected {}   other version {}   unknown {}   asleep {} (all families)",
             s.counts.has_it,
             s.counts.going_out,
             s.counts.waiting,
@@ -243,10 +243,10 @@ pub fn format(entries: &[RecordStatus]) -> String {
             s.counts.asleep
         ));
         if !s.adds_up {
-            lines.push(format!("  WARNING: counts do not add up to {} running machines", s.running));
+            lines.push(format!("  WARNING: these numbers do not add up to {} running machines", s.running));
         }
         if s.watch_calls > 0 {
-            lines.push(format!("  watch: judged {} calls since 100%", s.watch_calls));
+            lines.push(format!("  watch: judged {} calls since it reached 100%", s.watch_calls));
         }
         let own_ids: Vec<&str> = s
             .machines

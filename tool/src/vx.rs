@@ -56,7 +56,7 @@ pub fn inside_within(machine: &str, seconds: u32, words: &[&str]) -> anyhow::Res
         .context("timeout failed to start")?;
     match done.status.code() {
         Some(0) => Ok(done.stdout),
-        Some(124) => bail!("no answer within {seconds} s"),
+        Some(124) => bail!("there was no answer within {seconds} s"),
         _ => bail!("{}: {}", done.status, String::from_utf8_lossy(&done.stderr).trim()),
     }
 }
@@ -65,7 +65,7 @@ pub fn inside_within(machine: &str, seconds: u32, words: &[&str]) -> anyhow::Res
 pub fn list(words: &[&str], key: &str) -> anyhow::Result<Vec<Value>> {
     match json(words)?.get_mut(key).map(Value::take) {
         Some(Value::Array(found)) => Ok(found),
-        _ => bail!("vx {} gave no list of {key}", words.join(" ")),
+        _ => bail!("vx {} returned no list of {key}", words.join(" ")),
     }
 }
 

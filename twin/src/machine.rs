@@ -307,7 +307,7 @@ fn run_vcpu_loop(
             Ok(VcpuExit::Hlt) => {
                 let regs = vcpu.get_regs().unwrap_or_default();
                 return (
-                    Stop::Device("it waited (hlt)".to_string()),
+                    Stop::Device("it waited for an interrupt (hlt)".to_string()),
                     regs,
                     read_control_words(vcpu),
                 );
@@ -613,10 +613,10 @@ pub fn time_loop_on_demand(
         Ok::<f64, Stop>(many.saturating_sub(one).as_nanos() as f64 / (passes - 1) as f64)
     })?;
     if let Some(page) = missing {
-        bail!("the timing loop needs page {page}, which is not there");
+        bail!("the timing loop needs page {page}, which is missing");
     }
-    match timed.context("the timing loop's processor ended")? {
+    match timed.context("the timing loop's vCPU thread stopped")? {
         Ok(nanoseconds) => Ok(nanoseconds),
-        Err(stop) => bail!("the timing loop did not end: {stop:?}"),
+        Err(stop) => bail!("the timing loop did not finish: {stop:?}"),
     }
 }

@@ -44,7 +44,7 @@ impl Before {
         let mut bad: Vec<String> = machines
             .iter()
             .filter(|one| one.state == "not_known")
-            .map(|one| format!("{}: its memory has neither the old nor the new bytes", one.id))
+            .map(|one| format!("{}: its memory contains neither the old nor the new bytes", one.id))
             .collect();
 
         let phases: BTreeMap<String, String> = vx::list(&["machine", "list"], "machines")?
@@ -58,10 +58,10 @@ impl Before {
                 None | Some("hibernated" | "paused") => continue,
                 Some("running") => match boot(machine) {
                     Ok(now) if now == *before => continue,
-                    Ok(_) => "started again",
-                    Err(_) => "does not answer",
+                    Ok(_) => "it restarted",
+                    Err(_) => "it does not respond",
                 },
-                Some(_) => "ended",
+                Some(_) => "it stopped",
             };
             let (with, without) = signs.entry(sign).or_default();
             if self.had.contains(machine) {
@@ -84,7 +84,7 @@ impl Before {
                     ask()
                 });
                 if let Err(why) = answer {
-                    bad.push(format!("{machine}: the check failed: {why:#}"));
+                    bad.push(format!("{machine}: the health check failed: {why:#}"));
                 }
             }
         }

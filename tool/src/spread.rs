@@ -41,7 +41,7 @@ pub struct Family {
 pub async fn spread(control: &Control, id: &str, plan: &Plan<'_>) -> anyhow::Result<Vec<Family>> {
     let records = apply::load_all_records()?;
     let record = records.iter().find(|one| one.id == id).with_context(|| format!("unknown improvement id: {id}"))?;
-    ensure!(record.share == 100, "{id} is at share {}: spread what its own family has in full", record.share);
+    ensure!(record.share == 100, "{id} is at {}%. Roll it out to 100% of its own family before you spread it", record.share);
     let mut found = Vec::new();
     for (base, ids) in scout::families()? {
         let Some(machine) = ids.first() else { continue };
@@ -49,7 +49,7 @@ pub async fn spread(control: &Control, id: &str, plan: &Plan<'_>) -> anyhow::Res
         let own = ids.iter().filter_map(|id| machines.get(id)).any(|region| region.under.contains(&record.parent));
         let files = copies(record, &base, machine).await?;
         if files.is_empty() {
-            let result = format!("left out: no program there uses a {}", record.function.file);
+            let result = format!("skipped: no program in this family uses {}", record.function.file);
             eprintln!("{base}: {result}");
             let file = record.function.file.clone();
             found.push(Family { base: base.clone(), file, machines: ids.len(), id: None, not_judged: true, result });
@@ -63,16 +63,16 @@ pub async fn spread(control: &Control, id: &str, plan: &Plan<'_>) -> anyhow::Res
                 Family { base: base.clone(), file, machines: ids.len(), id: None, not_judged: false, result: String::new() };
             match give(control, record, plan, machine, &base, &family.file).await {
                 Ok(Given::Now(new)) => {
-                    family.result = format!("{new} is at 100");
+                    family.result = format!("{new} is at 100%");
                     family.id = Some(new);
                 }
                 Ok(Given::Before(old)) => {
-                    family.result = format!("has the same code already, as {old}");
+                    family.result = format!("already has the same code, as {old}");
                     family.id = Some(old);
                 }
                 Err(why) => {
                     family.not_judged = output::exit_code(&why) == output::EXIT_CANNOT_JUDGE;
-                    family.result = format!("left out: {why:#}");
+                    family.result = format!("skipped: {why:#}");
                 }
             }
             eprintln!("  {}", family.result);
@@ -118,7 +118,7 @@ async fn give(
     let place = whereis::find(control, &card, &records, None, Some(machine)).await?;
     ensure!(
         place.function.build_id == record.function.build_id,
-        "its {} is another build: {}",
+        "its {} is a different build: {}",
         card.file,
         place.function.build_id
     );
@@ -137,7 +137,7 @@ async fn give(
     // The code might still run on this server, but virtax can move such a machine to a server without the feature.
     let shown = scout::cpu_flags(&scout)?;
     let hidden: Vec<String> = gate::needs(&dir.join("new.bin"))?.into_iter().filter(|need| !shown.contains(need)).collect();
-    ensure!(hidden.is_empty(), "its machines are not shown {}, which the code needs", hidden.join(", "));
+    ensure!(hidden.is_empty(), "the code needs {}, and the CPU of its machines does not have it", hidden.join(", "));
     let candidates = [Candidate::new(&place, &dir.join("new.bin"))?];
     let verdicts = capture::judge(control, &card, &place, &records, &scout, &candidates, plan.calls, 0).await;
     drop(scout);
@@ -147,7 +147,7 @@ async fn give(
     eprintln!("  {}", verdict.text());
     fs::write(dir.join("verdict.json"), serde_json::to_vec_pretty(&verdict)?)?;
     if verdict.is_refused() {
-        bail!("REFUSED there: {}", verdict.smallest_issue().map(|issue| issue.text()).unwrap_or_default());
+        bail!("REFUSED in this family: {}", verdict.smallest_issue().map(|issue| issue.text()).unwrap_or_default());
     }
     if !verdict.accepted {
         let told = format!("{} of {} calls could be judged", verdict.judged, verdict.calls);
@@ -161,7 +161,7 @@ async fn give(
 
 pub fn format(families: &[Family]) -> String {
     if families.is_empty() {
-        return "no other family runs here, and no other copy of the file".into();
+        return "there is no other running family on this server, and no other copy of the file".into();
     }
     let line = |one: &Family| format!("{}  {}  {} machines  {}", one.base, one.file, one.machines, one.result);
     families.iter().map(line).collect::<Vec<_>>().join("\n")

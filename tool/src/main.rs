@@ -342,7 +342,7 @@ fn parse_steps(spec: &str) -> anyhow::Result<Vec<u8>> {
         .map(|p| p.trim().parse::<u8>().ok().filter(|step| (1..=100).contains(step)))
         .collect::<Option<Vec<u8>>>()
         .context("--steps takes numbers from 1 to 100, such as 5,25,100")?;
-    ensure!(steps.is_sorted(), "--steps must grow");
+    ensure!(steps.is_sorted(), "--steps must be in increasing order");
     Ok(steps)
 }
 
@@ -357,7 +357,7 @@ async fn place(
 }
 
 fn open_control() -> anyhow::Result<Control> {
-    Control::open().context("opening virtax_host control device (needs root and loaded module)")
+    Control::open().context("cannot open the virtax_host device. Run this as root, with the kernel module loaded")
 }
 
 async fn run(cli: Cli) -> anyhow::Result<i32> {
@@ -418,13 +418,13 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             let records = kinship::apply::load_all_records()?;
             if let Some(scout) = scout {
                 let scout = scout::get(Origin::Existing(&scout)).await?;
-                let base = kinship::host::base_layer(&scout.region).context("the scout is no fork")?;
+                let base = kinship::host::base_layer(&scout.region).context("the scout is not a fork")?;
                 kinship::atlas::ask(&scout, base)?;
             }
             let place = place(&control, &card, &records, machine.as_deref()).await?;
             output::show(json, &place, |p| {
                 format!(
-                    "{} {}   build {}   entry {:#x}\nentry: page {}, place {}   free place: page {}\nparent: {}   family: {} machines here",
+                    "{} {}   build {}   entry {:#x}\nentry: page {}, offset {}   free space: page {}\nparent: {}   family: {} machines on this server",
                     p.function.file,
                     p.function.name,
                     &p.function.build_id[..p.function.build_id.len().min(12)],
@@ -477,7 +477,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 for rec in &records {
                     if id.as_deref().is_none_or(|i| i == rec.id) {
                         for (machine, done) in kinship::status::fix(&control, &records, &rec.id).await? {
-                            let said = if done { "mended" } else { "NOT mended: its bytes changed meanwhile" };
+                            let said = if done { "repaired" } else { "NOT repaired, because its memory changed during the repair" };
                             eprintln!("{} on {machine}: {said}", rec.id);
                         }
                     }
@@ -511,9 +511,9 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             let gone = kinship::apply::withdraw(&control, &id).await?;
             let took = start.elapsed().as_secs_f64();
             output::show(json, &serde_json::json!({ "withdrawn": gone }), |_| {
-                let mut text = format!("no running machine has a door of {id} any more, after {took:.1} s");
+                let mut text = format!("no running machine uses {id} any more, after {took:.1} s");
                 for one in &gone {
-                    text += &format!("\n{one} is withdrawn. Again: kinship share {one} 100");
+                    text += &format!("\n{one} is withdrawn. To turn it on again, run: kinship share {one} 100");
                 }
                 text
             })?;
@@ -531,7 +531,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             let middle = stops.get(stops.len() / 2).copied().unwrap_or(0.0);
             let longest = stops.last().copied().unwrap_or(0.0);
             output::show(json, &serde_json::json!({ "calls": stops.len(), "stops_ms": stops }), |_| {
-                format!("{} calls of {}   one stop: {middle:.1} ms in the middle, {longest:.1} ms at most", stops.len(), card.name)
+                format!("{} calls of {}   length of a stop: median {middle:.1} ms, maximum {longest:.1} ms", stops.len(), card.name)
             })?;
             // Fewer calls than requested, because the program stopped calling the function.
             Ok(if stops.len() == calls { output::EXIT_OK } else { output::EXIT_CANNOT_JUDGE })
@@ -558,7 +558,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 let mut lines: Vec<String> = all.iter().map(capture::Verdict::text).collect();
                 if let Some(one) = all.first() {
                     lines.push(format!(
-                        "  {} calls   old against old: {} differ   one stop: {:.0} ms in the middle, {:.0} ms at most",
+                        "  {} calls   original against itself: {} differ   length of a stop: median {:.0} ms, maximum {:.0} ms",
                         one.calls, one.old_against_old_different, one.median_stop_ms, one.max_stop_ms
                     ));
                 }
@@ -586,7 +586,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             output::show(json, &report, |r| {
                 if r.passed {
                     format!(
-                        "gate ok: {} bytes ({} code), needs: [{}]",
+                        "gate passed: {} bytes ({} bytes of code), CPU features: [{}]",
                         r.bytes,
                         r.code_bytes,
                         r.needs.join(", ")
@@ -643,7 +643,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             let plan = Plan { steps: &parsed_steps, minutes, check: check.as_deref(), calls, unjudged, machine: None };
             let id = kinship::rollout::rollout(&control, &card_obj, &dir, &plan).await?;
             output::show(json, &serde_json::json!({ "id": id, "share": last }), |_| {
-                format!("{id} is at share {last}")
+                format!("{id} is at {last}%")
             })?;
             Ok(output::EXIT_OK)
         }
@@ -702,8 +702,8 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 let line = number.checked_sub(1).and_then(|at| report.lines.get(at));
                 let path = kinship::observe::begin_card(line.with_context(|| format!("the table has no line {number}"))?)?;
                 eprintln!(
-                    "{} is begun. Fill in every \"?\" by hand, from the library's header, and put the original's source \
-                     beside it as old.c.",
+                    "wrote the draft card {}. Replace every \"?\" with the value from the library's header, and save the original source \
+                     next to the card as old.c.",
                     path.display()
                 );
             }
@@ -741,7 +741,7 @@ async fn main() -> ExitCode {
     let done = tokio::select! {
         done = run(cli) => done,
         () = told_to_stop() => {
-            eprintln!("kinship: stopped. What is given out stays so: see kinship status");
+            eprintln!("kinship: stopped. Active improvements stay active. To see them, run: kinship status");
             return ExitCode::from(130);
         }
     };

@@ -45,7 +45,7 @@ pub fn machines() -> anyhow::Result<BTreeMap<String, Region>> {
     let raw = std::fs::read(HELD)
         .with_context(|| format!("{HELD} not found (is virtax-worker running on this host?)"))?;
     let held: BTreeMap<String, Held> =
-        serde_json::from_slice(&raw).context("held.json format does not match expected schema")?;
+        serde_json::from_slice(&raw).context("held.json does not have the expected format")?;
     Ok(held
         .into_iter()
         .filter_map(|(id, h)| Some((id, h.regions.into_iter().find(|r| r.at == 0)?)))
@@ -57,7 +57,7 @@ pub fn node() -> anyhow::Result<String> {
     const STORAGE: &str = "/etc/virtax/storage.toml";
     let raw = std::fs::read_to_string(STORAGE).with_context(|| format!("reading {STORAGE}"))?;
     let name = raw.lines().find_map(|line| line.strip_prefix("node = \"")?.strip_suffix('"'));
-    Ok(name.with_context(|| format!("{STORAGE} names no node"))?.to_string())
+    Ok(name.with_context(|| format!("{STORAGE} contains no node name"))?.to_string())
 }
 
 /// Open a gRPC client to a VMM Unix domain socket.

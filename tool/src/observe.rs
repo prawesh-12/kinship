@@ -207,9 +207,9 @@ pub async fn top(control: &Control, asked: &Asked<'_>) -> anyhow::Result<TopRepo
         Some(layer) => scout::relatives(layer)?,
         None => scout::family()?,
     };
-    let machine = ids.first().context("no machine of this family runs here")?.clone();
+    let machine = ids.first().context("no machine of this family is running on this server")?.clone();
     let regions = host::machines()?;
-    let base = regions.get(&machine).and_then(host::base_layer).context("the machine is no fork")?.to_string();
+    let base = regions.get(&machine).and_then(host::base_layer).context("the machine is not a fork")?.to_string();
     // Do this before sampling. Otherwise the work of creating a scout would show up in the samples.
     let lines = atlas::of_family(&base, &machine).await?;
 
@@ -230,7 +230,7 @@ pub async fn top(control: &Control, asked: &Asked<'_>) -> anyhow::Result<TopRepo
             *counts.entry(at).or_default() += count;
         }
     }
-    ensure!(answers > 0, "no processor answered: is the vmm of the kinship branch running?");
+    ensure!(answers > 0, "no processor answered. Is the vmm of the kinship branch running?");
 
     let mut of_page: BTreeMap<u64, &atlas::Line> = BTreeMap::new();
     let mut pids: BTreeMap<(u64, u64), u32> = BTreeMap::new();
@@ -242,7 +242,7 @@ pub async fn top(control: &Control, asked: &Asked<'_>) -> anyhow::Result<TopRepo
     }
     let programs = atlas::programs(&base);
     // Page numbers are only comparable within one family.
-    let under = &regions.get(&machine).context("the machine is gone")?.under;
+    let under = &regions.get(&machine).context("the machine no longer exists")?.under;
     let records: Vec<_> = apply::load_all_records()?.into_iter().filter(|one| under.contains(&one.parent)).collect();
     let mut hits: BTreeMap<u64, usize> = BTreeMap::new();
     for ((page, _), count) in &counts {
@@ -342,7 +342,7 @@ pub fn format(report: &TopReport, what_if: Option<f64>) -> String {
             name.push_str(" ?");
         }
         let mut text = match (&line.improve, &line.improved_by, line.improved_in) {
-            (Improve::Improved, Some(id), Some((has, all))) => format!("improved: {id}, {has} of {all}"),
+            (Improve::Improved, Some(id), Some((has, all))) => format!("improved: {id}, on {has} of {all} machines"),
             (Improve::CanHaveADoor, ..) => format!("can have a door ({} bytes)", line.size),
             (Improve::NoDoor(why), ..) => format!("no door: {why}"),
             (Improve::Improved, ..) => "improved".into(),
@@ -357,9 +357,9 @@ pub fn format(report: &TopReport, what_if: Option<f64>) -> String {
     }
     let rest: f64 = report.lines.iter().skip(SHOWN).map(|line| line.share).sum();
     for (share, what) in [
-        (rest, "in smaller places"),
-        (report.kernel_or_idle, "the machine's kernel, or idle"),
-        (report.not_known, "not known"),
+        (rest, "in other functions"),
+        (report.kernel_or_idle, "guest kernel, or idle"),
+        (report.not_known, "unknown"),
     ] {
         out.push(format!("     {:>5.1}%  {what}", share * 100.0));
     }
@@ -369,7 +369,7 @@ pub fn format(report: &TopReport, what_if: Option<f64>) -> String {
 /// Writes a draft card for a line of the table. A compiled library does not contain argument types, so a person fills
 /// in the rest.
 pub fn begin_card(line: &TopLine) -> anyhow::Result<PathBuf> {
-    let name = line.function.as_deref().context("this line has no function name: it cannot have a card")?;
+    let name = line.function.as_deref().context("this line has no function, so it cannot have a card")?;
     // Programs link to libz.so.1.3.1 as libz.so.1. The first number is the version of the interface.
     let file = match line.file.split_once(".so.") {
         Some((stem, version)) => format!("{stem}.so.{}", version.split('.').next().unwrap_or(version)),
@@ -378,7 +378,7 @@ pub fn begin_card(line: &TopLine) -> anyhow::Result<PathBuf> {
     let library = Path::new(&file).file_name().context("the line has no file")?;
     let dir = cycle::functions().join(library).join(name);
     let path = dir.join("card.json");
-    ensure!(!path.exists(), "{} is there already", path.display());
+    ensure!(!path.exists(), "{} already exists", path.display());
     fs::create_dir_all(&dir)?;
     let card = serde_json::json!({
         "file": file, "name": name, "signature": "?", "arguments": "?", "size_argument": "?", "returns": "?",

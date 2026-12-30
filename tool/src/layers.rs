@@ -27,7 +27,7 @@ fn over<T>(
     let done = work(&region.name);
     control
         .remove(&region.name)?
-        .context("temporary region stayed behind after layer operation")?;
+        .context("the temporary region could not be removed")?;
     done
 }
 
@@ -70,7 +70,7 @@ pub fn build(
                     .context("edit offset overflow")?;
                 ensure!(
                     end <= 4096 && edit.old.len() == edit.new.len() && bytes[start..end] == edit.old[..],
-                    "page {page} offset {start} does not match expected original bytes"
+                    "page {page} does not contain the expected bytes at offset {start}"
                 );
                 bytes[start..end].copy_from_slice(&edit.new);
             }

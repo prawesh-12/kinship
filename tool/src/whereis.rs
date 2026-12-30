@@ -76,7 +76,7 @@ struct OwnCopy(String);
 
 impl std::fmt::Display for OwnCopy {
     fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(to, "machine {} has a copy of its own of the page: take another machine", self.0)
+        write!(to, "machine {} has its own copy of this page. Use another machine", self.0)
     }
 }
 
@@ -140,7 +140,7 @@ async fn find_in(
     loop {
         match look_in(control, card, machine, records, replaces).await {
             Err(why) if why.is::<NoSuchLayer>() && Instant::now() < until => {
-                eprintln!("{machine}: its layers were merged just now, looking again");
+                eprintln!("{machine}: virtax just merged its layers, so they are read again");
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
             done => return done,
@@ -156,21 +156,21 @@ async fn look_in(
     replaces: Option<&str>,
 ) -> anyhow::Result<Place> {
     let machines = host::machines()?;
-    let region = machines.get(machine).with_context(|| format!("machine {machine} does not run on this server"))?;
+    let region = machines.get(machine).with_context(|| format!("machine {machine} is not running on this server"))?;
 
-    let base = host::base_layer(region).context("the machine stands on no shared layer: it is no fork")?.to_string();
+    let base = host::base_layer(region).context("the machine has no shared layer, so it is not a fork")?.to_string();
     let lines = atlas::of_family(&base, machine).await?;
     let theirs: Vec<&Record> = records.iter().filter(|one| region.under.contains(&one.parent)).collect();
     let lib = Library::parse(as_shipped(vx::file(machine, &card.file)?, card, &lines, &theirs))?;
     ensure!(
         card.build_id.as_ref().is_none_or(|wanted| *wanted == lib.build_id),
-        "the card of {} is about another build of {}, and not {}",
+        "the card of {} is for a different build of {}. This build is {}",
         card.name,
         card.file,
         lib.build_id
     );
     let function = lib.function(&card.name)?;
-    ensure!(lib.code.file % 4096 == 0, "the code of {} does not begin at a page", card.file);
+    ensure!(lib.code.file % 4096 == 0, "the code of {} does not start at a page boundary", card.file);
     let entry = (function.address - lib.code.address) as usize;
     let end = lib.code.size as usize;
     let (entry_start, free_start) = (entry / 4096 * 4096, end.saturating_sub(1) / 4096 * 4096);
@@ -180,10 +180,10 @@ async fn look_in(
         let line = lines
             .iter()
             .find(|line| card.is_file(&line.file) && line.offset == offset)
-            .with_context(|| format!("no program of the family has {} at {offset:#x} in memory", card.file))?;
+            .with_context(|| format!("no program of the family has {} in memory at {offset:#x}", card.file))?;
         ensure!(
             line.pinned,
-            "the machine may drop page {} ({} at {offset:#x}): pin the library in the parent",
+            "page {} is not pinned ({} at {offset:#x}). Pin the library with mlock in the parent",
             line.page,
             card.file
         );
@@ -195,7 +195,7 @@ async fn look_in(
     let calls = if first_bytes == door::ENDBR64 { Vec::new() } else { lib.calls_to(function)? };
     ensure!(
         first_bytes == door::ENDBR64 || !calls.is_empty(),
-        "{} begins with real work, and no plain call to it is known: it can have no door",
+        "{} cannot have a door. It does not start with endbr64, and no plain call to it was found",
         card.name
     );
     let mut pages = BTreeMap::from([(entry_start / 4096, entry_page), (free_start / 4096, free_page)]);
@@ -229,7 +229,7 @@ async fn look_in(
         let own = host::page(control, &region.name, page)?;
         for offset in (0..4096).filter(|offset| !changed(page, *offset)) {
             if seen[offset] != code[start + offset] {
-                bail!("page {page} is not this library's: it differs from the file at {offset:#x}");
+                bail!("page {page} does not belong to this library. It differs from the file at {offset:#x}");
             }
             if own[offset] != seen[offset] {
                 return Err(OwnCopy(machine.to_string()).into());
@@ -316,7 +316,7 @@ fn parent(control: &Control, chain: &[String], pages: &[u64]) -> anyhow::Result<
             return Ok(at);
         }
     }
-    bail!("no shared layer has the library's pages: this machine shares them with no other")
+    bail!("no shared layer contains the library's pages, so this machine shares them with no other machine")
 }
 
 #[cfg(test)]

@@ -63,7 +63,7 @@ impl Arrival {
             behind: 0,
         };
         let Some(call) = place.calls.first() else { return Ok(entry) };
-        let page = place.pages.get(&(call / 4096)).context("a call lies in a page nobody looked at")?;
+        let page = place.pages.get(&(call / 4096)).context("a call is in a page that was not inspected")?;
         let there = host::page(control, &scout.region.name, *page)?;
         let far = there[call % 4096 + 1..].first_chunk().map_or(0, |far| i32::from_le_bytes(*far));
         let leads = call + 5;
@@ -72,10 +72,10 @@ impl Arrival {
             return Ok(entry);
         }
         let to = place.entry as i64 + behind;
-        ensure!(to / 4096 == place.free_start() as i64 / 4096, "the scout's calls lead neither to the function nor to a version of it");
+        ensure!(to / 4096 == place.free_start() as i64 / 4096, "the scout's calls go neither to the original function nor to a version of it");
         let offset = (to % 4096) as usize;
         let new = host::page(control, &scout.region.name, place.free_page)?;
-        let first_bytes = *new[offset..].first_chunk().context("a version begins at the end of a page")?;
+        let first_bytes = *new[offset..].first_chunk().context("a version starts too close to the end of a page")?;
         Ok(Self { page: place.free_page, offset, first_bytes, behind })
     }
 }
@@ -134,7 +134,7 @@ fn argument(state: &State, index: usize) -> anyhow::Result<u64> {
     [regs.rdi, regs.rsi, regs.rdx, regs.rcx, regs.r8, regs.r9]
         .get(index)
         .copied()
-        .with_context(|| format!("the card asks for argument {index}: only 0 to 5 are in registers"))
+        .with_context(|| format!("the card names argument {index}, but only arguments 0 to 5 are passed in registers"))
 }
 
 fn returns(card: &Card) -> anyhow::Result<Returns> {
@@ -173,15 +173,15 @@ async fn each_stop(
     let done = async {
         for number in 0.. {
             let Some(held) = next_stop(&mut orders).await? else {
-                ensure!(number > 0, "nobody calls {} within {} s", place.function.name, NEXT_CALL.as_secs());
+                ensure!(number > 0, "no program called {} within {} s", place.function.name, NEXT_CALL.as_secs());
                 return Ok(());
             };
             let mut enough = start.elapsed() > LONGEST;
             if number >= skip {
-                let state = state_of(&held.processor.context("the vmm gave no state of the caught processor")?);
+                let state = state_of(&held.processor.context("the vmm returned no state for the caught processor")?);
                 let mut regs = state.regs()?;
                 let rip = regs.rip;
-                ensure!(rip % 4096 == arrival.offset as u64, "the scout stands at {rip:#x}, not at the function");
+                ensure!(rip % 4096 == arrival.offset as u64, "the scout stopped at {rip:#x}, which is not the function");
                 // From here on, treat it as a call to the original, wherever this scout's calls actually go.
                 regs.rip = rip.wrapping_add_signed(-arrival.behind);
                 let state = state.with_regs(&regs);
@@ -198,7 +198,7 @@ async fn each_stop(
     .await;
     let freed = orders.catch(CatchRequest { trap: None }).await;
     done?;
-    freed.context("the scout still stands still")?;
+    freed.context("the scout could not be resumed")?;
     Ok(())
 }
 
@@ -381,24 +381,24 @@ impl Verdict {
     pub fn text(&self) -> String {
         let end = if let Some(issue) = self.smallest_issue() {
             let count = self.different.len() + self.not_finished.len();
-            format!("REFUSED    wrong in {count} of {} calls, smallest: {}", self.judged, issue.text())
+            format!("REFUSED    {count} of {} calls gave a wrong result. The smallest: {}", self.judged, issue.text())
         } else if self.accepted {
             let times = self.faster.iter().flat_map(|faster| &faster.at_sizes_with_5_percent);
             let has_sizes = !self.sizes.contains_key(ANY);
             let times: Vec<_> = times
                 .map(|(size, times)| if has_sizes { format!("{size} B {times:.1}x") } else { format!("{times:.1} times as fast") })
                 .collect();
-            format!("accepted   {} of {} the same   {}", self.same, self.judged, times.join("   "))
+            format!("accepted   {} of {} calls equal   {}", self.same, self.judged, times.join("   "))
         } else {
             format!(
-                "CANNOT BE JUDGED    {} of {} calls judged (at least {LEAST_CALLS} are needed), old against old: {} differ",
+                "CANNOT BE JUDGED    {} of {} calls judged (minimum {LEAST_CALLS}), original against itself: {} differ",
                 self.judged, self.calls, self.old_against_old_different
             )
         };
         let thin = if self.thin.is_empty() {
             String::new()
         } else {
-            format!("\n  few calls of size {}", self.thin.join(", "))
+            format!("\n  only a few calls had size {}", self.thin.join(", "))
         };
         format!("{} {:<20} {end}{thin}", self.function, self.version)
     }
@@ -506,7 +506,7 @@ impl<'a> Judging<'a> {
                 Outcome::Different { register, bytes, first } => {
                     let what = match register.as_deref() {
                         Some("rax" | "eax") => "the result",
-                        Some(_) => "a register that must be kept",
+                        Some(_) => "a register that the function must preserve",
                         None => "memory",
                     };
                     let why = format!("register {register:?}, {bytes} bytes of memory, first at {first:#x?}");
@@ -514,7 +514,7 @@ impl<'a> Judging<'a> {
                     found.different.push(issue(what, why));
                 }
                 Outcome::NotFinished { why } => {
-                    found.not_finished.push(issue("it did not return, or touched what the original does not", why.clone()));
+                    found.not_finished.push(issue("it did not return, or it used memory that the original does not use", why.clone()));
                 }
                 Outcome::CannotJudge { why } => {
                     old_differs |= why == kinship_twin::OLD_DIFFERS;
@@ -529,7 +529,7 @@ impl<'a> Judging<'a> {
         {
             let why = format!("{why:#}");
             if self.untimed.as_ref() != Some(&why) {
-                eprintln!("call {number} is judged, but its speed is not measured: {why}");
+                eprintln!("call {number} was judged, but could not be timed: {why}");
                 self.untimed = Some(why);
             }
         }
@@ -573,7 +573,7 @@ impl<'a> Judging<'a> {
             Some(LoopPlace { entry_va, loop_va: va, page })
         });
         let mut free = mapped.filter(|place| !touched.contains(&place.page) && place.page != self.place.free_page);
-        free.next().context("the call touches every page of the library that is in memory")
+        free.next().context("the call uses every page of the library that is in memory")
     }
 
     fn verdicts(mut self, scout: &str) -> Vec<Verdict> {
@@ -587,7 +587,7 @@ impl<'a> Judging<'a> {
         found
             .into_iter()
             .map(|found| {
-                let (version, sha256) = names.next().unwrap_or_else(|| ("old against old".into(), String::new()));
+                let (version, sha256) = names.next().unwrap_or_else(|| ("original against itself".into(), String::new()));
                 let judged = found.same.len() + found.different.len() + found.not_finished.len();
                 let (nanoseconds, faster) = speeds(found.times, &self.seen, all);
                 let mut verdict = Verdict {
@@ -630,7 +630,7 @@ fn kept(card: &Card, state: &State, tape: &mut Tape<'_>) -> anyhow::Result<Vec<K
         let mut address = argument(state, changes.argument)?;
         if let Some(at) = changes.pointer_at {
             let pointer = speed::read(tape, state, address.wrapping_add(at), 8)?;
-            address = u64::from_le_bytes(pointer.try_into().ok().context("a pointer has 8 bytes")?);
+            address = u64::from_le_bytes(pointer.try_into().ok().context("a pointer must have 8 bytes")?);
         }
         Ok(Kept { address, bytes: speed::read(tape, state, address, changes.bytes)? })
     };
@@ -714,11 +714,11 @@ pub fn judge_saved(
     calls: usize,
 ) -> anyhow::Result<Vec<Verdict>> {
     let dir = calls_dir(card);
-    let files = std::fs::read_dir(&dir).with_context(|| format!("no saved calls in {}", dir.display()))?;
+    let files = std::fs::read_dir(&dir).with_context(|| format!("there are no saved calls in {}", dir.display()))?;
     let mut judging = Judging::new(card, place, records, candidates, calls)?;
     for file in files {
         let mut saved = CallFile::read(file?.path())?;
-        ensure!(saved.header.build_id == place.function.build_id, "the saved calls are of another build of {}", card.file);
+        ensure!(saved.header.build_id == place.function.build_id, "the saved calls are from a different build of {}", card.file);
         if judging.has_enough() {
             break;
         }

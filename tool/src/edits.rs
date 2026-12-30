@@ -39,12 +39,12 @@ pub fn edits(place: &Place, new_code: &[u8], id: &str) -> anyhow::Result<Edits> 
     let free = there.or_else(|| door::room(&place.code, place.end, length)).with_context(|| {
         let from = door::room(&place.code, place.end, 1).unwrap_or(place.code.len());
         let left = place.code.len() - from;
-        format!("the new code has {length} bytes, and only {left} are free after the library's code")
+        format!("the new code has {length} bytes, but only {left} bytes are free after the library's code")
     })?;
 
     ensure!(
         place.entry / 4096 != free / 4096 || place.entry_page == place.free_page,
-        "entry and free place share an offset page unexpectedly"
+        "the function's entry and the free space are in the same page"
     );
 
     let stones = if place.first && at_the_entry { door::stones(&place.code, &place.doorable) } else { Vec::new() };
@@ -54,7 +54,7 @@ pub fn edits(place: &Place, new_code: &[u8], id: &str) -> anyhow::Result<Edits> 
         false => door::redirect_calls(&laid, &place.calls, place.entry, free, new_code),
     }
     .map_err(|why| anyhow!("{why:?}"))?;
-    let page = |at: usize| place.pages.get(&(at / 4096)).copied().context("an edit lies in a page nobody looked at");
+    let page = |at: usize| place.pages.get(&(at / 4096)).copied().context("an edit is in a page that was not inspected");
 
     let in_layer = |edit: door::Edit, kind: &str| {
         anyhow::Ok(PageEdit {

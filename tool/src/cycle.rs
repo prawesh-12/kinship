@@ -84,7 +84,7 @@ pub async fn cycle(
         for line in hot.into_iter().filter(|line| line.improve == Improve::CanHaveADoor) {
             let function = line.function.as_deref();
             let Some((path, card)) = card_for(line)? else {
-                tell("skip", function, "needs a card: kinship top --card N writes the beginning of one");
+                tell("skip", function, "this function has no card. To write a draft, run: kinship top --card N");
                 continue;
             };
             let dir = match propose::propose(control, &card, &path, asked).await {
@@ -101,7 +101,7 @@ pub async fn cycle(
             tell("propose", function, &format!("accepted: {}", dir.display()));
             match rollout::rollout(control, &card, &dir, plan).await {
                 Ok(id) => {
-                    tell("rollout", function, &format!("{id} is at 100"));
+                    tell("rollout", function, &format!("{id} is at 100%"));
                     improved += 1;
                     given.push(id.clone());
                     if to_all {
@@ -122,12 +122,12 @@ pub async fn cycle(
     if !given.is_empty() {
         // Reports the result for each improvement, and withdraws one that differs.
         let code = watch::once(control, &given, plan.calls, json).await?;
-        ensure!(code == output::EXIT_OK, "judging again what was given out ended with {code}");
+        ensure!(code == output::EXIT_OK, "judging the new improvements again ended with exit code {code}");
     }
     let watched = Command::new("systemctl").args(["is-active", "--quiet", "kinship-watch"]).status();
     if improved > 0 && !watched.is_ok_and(|status| status.success()) {
         eprintln!(
-            "nothing goes on judging what was given out. Start it with:\n  sudo systemd-run --unit kinship-watch \
+            "nothing keeps judging the active improvements. To start that, run:\n  sudo systemd-run --unit kinship-watch \
              --collect --property=Restart=on-failure --property=SuccessExitStatus=130 \
              $HOME/virtax/kinship/demo/vm/k watch --every 10m"
         );

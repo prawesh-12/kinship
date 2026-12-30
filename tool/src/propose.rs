@@ -64,8 +64,8 @@ fn ask(command: &str, task: &str) -> anyhow::Result<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("the proposer does not start")?;
-    let mut stdin = child.stdin.take().context("the proposer has no standard input")?;
+        .context("the --with command could not be started")?;
+    let mut stdin = child.stdin.take().context("the --with command has no standard input")?;
     let task = task.to_string();
     // A command that does not read its task, such as `cat mine.c`, is allowed.
     let writing = std::thread::spawn(move || stdin.write_all(task.as_bytes()));
@@ -73,8 +73,8 @@ fn ask(command: &str, task: &str) -> anyhow::Result<String> {
     let _ = writing.join();
     match done.status.code() {
         Some(0) => Ok(code_in(&String::from_utf8_lossy(&done.stdout))),
-        Some(124) => bail!("the proposer gave no answer within 30 minutes"),
-        _ => bail!("the proposer failed ({}): {}", done.status, String::from_utf8_lossy(&done.stderr).trim()),
+        Some(124) => bail!("the --with command did not answer within 30 minutes"),
+        _ => bail!("the --with command failed ({}): {}", done.status, String::from_utf8_lossy(&done.stderr).trim()),
     }
 }
 
@@ -85,12 +85,12 @@ fn refusal(verdict: &Verdict) -> String {
     let mut text = format!("behaved differently on {wrong} of {} real calls.", verdict.judged);
     if let Some(issue) = verdict.smallest_issue() {
         if let Some(size) = issue.size {
-            text += &format!(" The smallest: size {size}.");
+            text += &format!(" The smallest had size {size}.");
         }
-        text += &format!(" What was wrong: {}.", issue.what);
+        text += &format!(" Wrong: {}.", issue.what);
     }
     if let Some(size) = verdict.same_up_to {
-        text += &format!(" Sizes up to {size} were all right.");
+        text += &format!(" All calls up to size {size} were correct.");
     }
     text
 }
@@ -159,7 +159,7 @@ impl Loop<'_> {
         fs::write(dir.join("verdict.json"), serde_json::to_vec_pretty(&verdict)?)?;
         eprintln!("  {} bytes   {}", gate.bytes, verdict.text());
         if verdict.old_against_old_different > 0 {
-            return Err(CannotJudge(format!("two runs of the original {} differ", self.card.name)).into());
+            return Err(CannotJudge(format!("two runs of the original {} gave different results", self.card.name)).into());
         }
         if verdict.is_refused() {
             return Ok(Tried::Refused(refusal(&verdict)));
@@ -170,7 +170,7 @@ impl Loop<'_> {
         }
         Ok(match verdict.gain() {
             Ok(()) => Tried::Accepted(verdict.faster.map_or(1.0, |faster| faster.best)),
-            Err(why) => Tried::Refused(format!("behaved the same, but {why}.")),
+            Err(why) => Tried::Refused(format!("gave the right results, but {why}.")),
         })
     }
 }
@@ -194,13 +194,13 @@ pub async fn propose(
     let old = capture::judge(control, card, &trying.place, &trying.records, &trying.scout, &[], 60, 0).await?;
     let old = old.into_iter().next().context("no verdict")?;
     if old.old_against_old_different > 0 || old.judged * 100 < old.calls * 95 {
-        let told = format!("old against old: {} of {} calls judged, {} differ", old.judged, old.calls, old.old_against_old_different);
+        let told = format!("original against itself: {} of {} calls judged, {} differ", old.judged, old.calls, old.old_against_old_different);
         return Err(CannotJudge(told).into());
     }
 
     let old_source = card_path.with_file_name("old.c");
     let old_source = fs::read_to_string(&old_source)
-        .with_context(|| format!("the proposer needs the original's source in {}", old_source.display()))?;
+        .with_context(|| format!("the original's source code is missing: {}", old_source.display()))?;
     let features = gate::known_features()
         .filter(|(flag, _)| trying.flags.contains(*flag))
         .map(|(_, gcc)| gcc)
@@ -242,7 +242,7 @@ pub async fn propose(
             Tried::Accepted(times) => {
                 fs::write(dir.join("reason.txt"), format!("accepted: at best {times:.2} times the speed\n"))?;
                 eprintln!("  ACCEPTED");
-                earlier.push(format!("Try {number} was right, and at best {times:.2} times as fast.\nIts code:\n{code}"));
+                earlier.push(format!("Try {number} was correct, and at best {times:.2} times as fast.\nIts code:\n{code}"));
                 if accepted.as_ref().is_none_or(|(best, _)| times > *best) {
                     accepted = Some((times, dir));
                 }

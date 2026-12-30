@@ -69,7 +69,7 @@ pub fn load_all_records() -> anyhow::Result<Vec<Record>> {
     fs::create_dir_all(RECORDS)?;
     let (records, broken) = record::all(Path::new(RECORDS))?;
     if !broken.is_empty() {
-        bail!("broken record file(s): {}", broken.join(", "));
+        bail!("cannot read these record files: {}", broken.join(", "));
     }
     Ok(records)
 }
@@ -96,8 +96,8 @@ fn vouched(verdict: &Path, sha256: &str) -> anyhow::Result<String> {
     let found: serde_json::Value =
         serde_json::from_str(&raw).with_context(|| format!("parsing {}", verdict.display()))?;
     ensure!(found["accepted"] == true, "the verdict {} did not accept the code", verdict.display());
-    ensure!(found["sha256"] == sha256, "the verdict {} is about other code", verdict.display());
-    ensure!(found["scout"] != SAVED, "the verdict {} is about saved calls: judge live ones", verdict.display());
+    ensure!(found["sha256"] == sha256, "the verdict {} is for different code", verdict.display());
+    ensure!(found["scout"] != SAVED, "the verdict {} is based on saved calls. Judge live calls instead", verdict.display());
     Ok(raw)
 }
 
@@ -129,7 +129,7 @@ pub async fn apply(
     } else if unjudged {
         None
     } else {
-        bail!("refusing to apply without --verdict FILE (or explicit --unjudged)");
+        bail!("this code has no verdict. Pass --verdict FILE, or --unjudged for a test");
     };
 
     let records = load_all_records()?;
@@ -156,7 +156,7 @@ pub async fn apply(
         .filter(|one| fs::read(improvement_dir(&one.id).join("new.bin")).is_ok_and(|code| code == new_code))
         .collect();
     if let Some(live) = same.iter().find(|one| one.share > 0) {
-        bail!("{} has this very code already, and is at share {}", live.id, live.share);
+        bail!("{} already uses this exact code, at share {}", live.id, live.share);
     }
     // This code was rolled out and withdrawn before, so its layers still exist.
     if let Some(before) = same.first().copied().filter(|one| hides(&records, one).is_none()) {
@@ -164,7 +164,7 @@ pub async fn apply(
             fs::write(improvement_dir(&before.id).join("verdict.json"), raw)?;
         }
         let mut now = records.clone();
-        let at = now.iter().position(|one| one.id == before.id).context("its record is gone")?;
+        let at = now.iter().position(|one| one.id == before.id).context("the record of this improvement was removed")?;
         if share > 0 {
             for other in restore(control, &mut now, &before.id, true)?.into_iter().filter(|other| *other != at) {
                 record::keep(Path::new(RECORDS), &now[other])?;
@@ -178,7 +178,7 @@ pub async fn apply(
     }
     ensure!(
         parent_records.len() < 6,
-        "parent {} already has 6 improvements (limit reached)",
+        "the layer {} already has 6 improvements, which is the maximum",
         place.parent
     );
 
@@ -207,7 +207,7 @@ pub async fn apply(
         author: author.to_string(),
     };
     let lacks = rec.lacks(record::processor());
-    ensure!(lacks.is_empty(), "this server's processor has no {}, which the code needs", lacks.join(", "));
+    ensure!(lacks.is_empty(), "the code needs {}, and this server's CPU does not have it", lacks.join(", "));
 
     // 1. Reserve names with share 0 before building layers.
     let records_dir = Path::new(RECORDS);
@@ -310,9 +310,9 @@ fn restore(control: &Control, records: &mut [Record], id: &str, opens: bool) -> 
                 }
                 one.layers[number].clone_from(&new);
                 let edits: Vec<_> = one.stones.iter().chain(&one.edits).filter(|edit| edit.layer == new).collect();
-                layers::build(control, record.size, &below, &new, &edits).with_context(|| format!("making {new}"))?;
+                layers::build(control, record.size, &below, &new, &edits).with_context(|| format!("rebuilding the layer {new}"))?;
                 if is_gone {
-                    eprintln!("{old} was nowhere on this server, and is made again from its record");
+                    eprintln!("{old} was missing on this server and was rebuilt from its record");
                 }
                 if is_door {
                     changed.push(at);
@@ -333,8 +333,8 @@ pub fn make_lost_code(control: &Control, of_parent: &[&Record], chain: &[String]
             continue;
         }
         let edits: Vec<_> = record.stones.iter().chain(&record.edits).filter(|edit| edit.layer == *layer).collect();
-        layers::build(control, record.size, &chain[..at], layer, &edits).with_context(|| format!("making {layer}"))?;
-        eprintln!("{layer} was nowhere on this server, and is made again from its record");
+        layers::build(control, record.size, &chain[..at], layer, &edits).with_context(|| format!("rebuilding the layer {layer}"))?;
+        eprintln!("{layer} was missing on this server and was rebuilt from its record");
     }
     Ok(())
 }
@@ -360,7 +360,7 @@ pub async fn set_share(control: &Control, id: &str, share: u8) -> anyhow::Result
     let mut records = load_all_records()?;
     let at = records.iter().position(|r| r.id == id).with_context(|| format!("unknown improvement id: {id}"))?;
     if let Some(higher) = hides(&records, &records[at]) {
-        bail!("{} was made while {id} was withdrawn, and hides it: apply the code of {id} again", higher.id);
+        bail!("{} was created while {id} was withdrawn, and now hides it. Apply the code of {id} again", higher.id);
     }
     let opens = records[at].share == 0;
     let changed = restore(control, &mut records, id, opens)?;
@@ -438,11 +438,11 @@ pub async fn withdraw(control: &Control, id: &str) -> anyhow::Result<Vec<String>
     let start = Instant::now();
     let closed = close(control, &records, &all).await;
     let took = start.elapsed();
-    keeping.join().map_err(|_| anyhow!("writing the records panicked"))?.context("the doors close, but the records do not say so yet")?;
+    keeping.join().map_err(|_| anyhow!("writing the records panicked"))?.context("the doors are closing, but the records are not updated yet")?;
     if start.elapsed() > Duration::from_secs(1) {
-        eprintln!("{id}: the doors were closed after {:.1} s, and the disk had it after {:.1} s", took.as_secs_f64(), start.elapsed().as_secs_f64());
+        eprintln!("{id}: the doors were closed after {:.1} s, and the records were on disk after {:.1} s", took.as_secs_f64(), start.elapsed().as_secs_f64());
     }
     let left = closed?;
-    ensure!(left.is_empty(), "the share is 0, but a door is still open: {}. Does virtax-worker run?", left.join(", "));
+    ensure!(left.is_empty(), "the share is 0, but these doors are still open: {}. Is virtax-worker running?", left.join(", "));
     Ok(withdrawn)
 }

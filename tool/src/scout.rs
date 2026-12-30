@@ -81,7 +81,7 @@ fn fresh_name(prefix: &str) -> String {
 
 fn id_of(made: &Value, what: &str) -> anyhow::Result<String> {
     let id = made.get("id").and_then(Value::as_str);
-    id.map(String::from).with_context(|| format!("vx gave no id for the {what}"))
+    id.map(String::from).with_context(|| format!("vx returned no ID for the {what}"))
 }
 
 fn boot_disk(point: &Value) -> anyhow::Result<&str> {
@@ -106,7 +106,7 @@ fn network(described: &Value) -> Option<&str> {
 /// Create a new egress-blocked scout fork from `point` and wait for its VMM socket.
 pub async fn make(point: &str) -> anyhow::Result<Scout> {
     let info = vx::json(&["point", "get", point])?;
-    let net = format!("eth0={}", network(&info).context("the point's machine has no net")?);
+    let net = format!("eth0={}", network(&info).context("the point has no network")?);
     let name = fresh_name(SCOUT_PREFIX);
 
     let copy = id_of(&vx::json(&["disk", "copy", boot_disk(&info)?, "--name", &name])?, "copied disk")?;
@@ -126,7 +126,7 @@ pub async fn make(point: &str) -> anyhow::Result<Scout> {
                 remove(&left.id);
             }
             let _ = vx::bytes(&["disk", "remove", &copy]);
-            return Err(why.context("no scout could be made"));
+            return Err(why.context("no scout could be created"));
         }
     };
     match held(&machine).await {
@@ -154,7 +154,7 @@ fn begin(scout: &Scout) -> anyhow::Result<()> {
     let Some(family) = family_files().into_iter().find(of_it) else { return Ok(()) };
     if let Some(command) = family.get("begin").and_then(Value::as_str) {
         let for_ever = format!("(n=0; while :; do {command}; n=$((n + 1)); done) > /dev/null 2>&1 < /dev/null &");
-        vx::inside(&scout.machine, &["sh", "-c", &for_ever]).context("the scout does not begin its work")?;
+        vx::inside(&scout.machine, &["sh", "-c", &for_ever]).context("the scout did not start its work")?;
     }
     Ok(())
 }
@@ -171,7 +171,7 @@ pub async fn make_from(machine: &str) -> anyhow::Result<Scout> {
     };
     match made {
         Ok(mut scout) => {
-            eprintln!("a point of {machine} was taken in {taken} ms");
+            eprintln!("took a point of {machine} in {taken} ms");
             scout.made_point = true;
             Ok(scout)
         }
@@ -184,7 +184,7 @@ pub async fn make_from(machine: &str) -> anyhow::Result<Scout> {
 
 async fn existing(machine: &str) -> anyhow::Result<Scout> {
     if !list()?.iter().any(|scout| scout.id == machine) {
-        bail!("{machine} is not a scout: kinship stops only scouts, see kinship scouts");
+        bail!("{machine} is not a scout, and kinship only stops scouts. To list them, run: kinship scouts");
     }
     let (region, socket) = held(machine).await?;
     Ok(Scout {
@@ -207,7 +207,7 @@ async fn held(machine: &str) -> anyhow::Result<(host::Region, PathBuf)> {
             return Ok((region, socket));
         }
         if Instant::now() >= deadline {
-            bail!("machine {machine} did not come up on this server within 30 s");
+            bail!("machine {machine} did not start on this server within 30 s");
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -269,7 +269,7 @@ pub fn point_of(machine: &str) -> anyhow::Result<String> {
         })
         .and_then(|family| Some(family.get("point")?.as_str()?.to_string()))
         .or_else(|| std::env::var("KINSHIP_POINT").ok().filter(|point| !point.is_empty()))
-        .with_context(|| format!("the point {machine} was made from is not known: set KINSHIP_POINT to it"))
+        .with_context(|| format!("cannot find the point that {machine} was created from. Set KINSHIP_POINT to its ID"))
 }
 
 /// The running machines on this server except scouts, grouped by the lowest layer they share.
@@ -296,7 +296,7 @@ pub fn family() -> anyhow::Result<Vec<String>> {
     });
     named
         .or_else(|| families.into_values().max_by_key(Vec::len))
-        .context("no machine runs on this server: wake one machine of the family first")
+        .context("no machine is running on this server. Wake a machine of the family first")
 }
 
 /// The running machines that have the layer `parent`, except scouts.
@@ -315,12 +315,12 @@ pub async fn fresh(parent: &str, not: Option<&str>) -> anyhow::Result<(Scout, Op
         all.retain(|id| Some(id.as_str()) != not);
     }
     let Some(machine) = all.get(host::random(all.len())).cloned() else {
-        bail!("no running machine has {parent}: wake one machine of the family first");
+        bail!("no running machine has the layer {parent}. Wake a machine of the family first");
     };
     match make_from(&machine).await {
         Ok(scout) => Ok((scout, Some(machine), 0)),
         Err(why) => {
-            eprintln!("no scout from {machine} as it is now ({why:#}): taking the family's point");
+            eprintln!("cannot create a scout from the current state of {machine} ({why:#}). Using the family's point instead");
             Ok((get(Origin::FamilyOf(&machine)).await?, None, host::random(2000)))
         }
     }
@@ -330,13 +330,13 @@ pub async fn fresh(parent: &str, not: Option<&str>) -> anyhow::Result<(Scout, Op
 pub fn remove(machine: &str) {
     let _ = vx::bytes(&["machine", "stop", machine, "--force", "--wait"]);
     if let Err(why) = vx::bytes(&["machine", "remove", machine, "--disks", "all"]) {
-        eprintln!("scout {machine} is left behind, kinship scouts --remove takes it away: {why:#}");
+        eprintln!("could not remove the scout {machine}: {why:#}. To remove it later, run: kinship scouts --remove");
     }
 }
 
 fn remove_point(point: &str) {
     if let Err(why) = vx::bytes(&["point", "remove", point]) {
-        eprintln!("point {point} is left behind, kinship scouts --remove takes it away: {why:#}");
+        eprintln!("could not remove the point {point}: {why:#}. To remove it later, run: kinship scouts --remove");
     }
 }
 

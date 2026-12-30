@@ -34,7 +34,7 @@ impl Lock {
                 Err(std::fs::TryLockError::WouldBlock) => {
                     if Instant::now() >= deadline {
                         let holder = std::fs::read_to_string(LOCK_FILE).unwrap_or_default();
-                        bail!("another kinship command runs: {}", holder.trim());
+                        bail!("another kinship command is running: {}", holder.trim());
                     }
                     std::thread::sleep(Duration::from_millis(100));
                 }

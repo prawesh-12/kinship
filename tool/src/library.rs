@@ -46,10 +46,10 @@ impl Card {
         let raw = std::fs::read_to_string(path)
             .with_context(|| format!("reading card {}", path.display()))?;
         let card: Self = serde_json::from_str(&raw)
-            .with_context(|| format!("card {}: is every \"?\" filled in", path.display()))?;
+            .with_context(|| format!("cannot parse the card {}. Is every \"?\" filled in?", path.display()))?;
         ensure!(
             card.build_id.is_some() || !card.name.starts_with(UNNAMED),
-            "card {}: {} is a place in one build of the library: the card must have its build_id",
+            "card {}: {} is an offset in one build of the library, so the card needs a build_id",
             path.display(),
             card.name
         );
@@ -133,7 +133,7 @@ impl Library {
         let code_seg = file
             .segments()
             .find(|seg| matches!(seg.flags(), SegmentFlags::Elf { p_flags, .. } if p_flags.0 & 1 != 0))
-            .context("library has no executable segment")?;
+            .context("the library has no executable segment")?;
 
         let (file_off, _file_len) = code_seg.file_range();
         let code = Segment {
@@ -200,7 +200,7 @@ impl Library {
         if hints.is_empty() {
             hints = self.functions.iter().map(|f| f.name.as_str()).take(5).collect();
         }
-        bail!("function '{name}' not found; nearest: {}", hints.join(", "))
+        bail!("there is no function '{name}'. Similar names: {}", hints.join(", "))
     }
 
     /// Find the function containing `file_offset`, if any.
@@ -242,7 +242,7 @@ impl Library {
     /// Copy of the executable segment rounded up to the next 4 KiB page boundary.
     pub fn segment_bytes(&self) -> anyhow::Result<Vec<u8>> {
         let start = self.code.file as usize;
-        ensure!(start <= self.bytes.len(), "code segment starts past end of file");
+        ensure!(start <= self.bytes.len(), "the code segment starts after the end of the file");
         let len = (self.code.size as usize).div_ceil(4096) * 4096;
         let mut out = vec![0u8; len];
         let avail = (self.bytes.len() - start).min(len);
