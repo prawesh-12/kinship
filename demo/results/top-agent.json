@@ -1,11 +1,11 @@
 {
- "machines": 3,
- "seconds": 60,
- "answers": 18003,
- "parent": "mch_2d1c525200c545c8bfc4.18f5c921eec7afd7",
+ "machines": 2,
+ "seconds": 90,
+ "answers": 17989,
+ "parent": "mch_e1be3579a7e793b2d46f.18f5f820ef52af20",
  "lines": [
   {
-   "share": 0.13064489251791367,
+   "share": 0.12168547445661237,
    "file": "/usr/lib/git-core/git",
    "build_id": "d3527f4b74f95cea42acac582dcf3b7b1e60eb64",
    "function": "at_374dc0",
@@ -16,7 +16,7 @@
    "suspect": false
   },
   {
-   "share": 0.06632227962006332,
+   "share": 0.06932014008560787,
    "file": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
    "build_id": "a01740529db05d19952b4870bfbe06487a452ad6",
    "function": "at_34f0",
@@ -27,7 +27,7 @@
    "suspect": false
   },
   {
-   "share": 0.06498916847192135,
+   "share": 0.054755684029128913,
    "file": "/usr/bin/git",
    "build_id": "d3527f4b74f95cea42acac582dcf3b7b1e60eb64",
    "function": "at_374dc0",
@@ -38,7 +38,7 @@
    "suspect": false
   },
   {
-   "share": 0.04788090873743265,
+   "share": 0.049029962755016955,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "_PyEval_EvalFrameDefault",
@@ -49,7 +49,7 @@
    "suspect": false
   },
   {
-   "share": 0.027384324834749764,
+   "share": 0.03246428372894547,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "at_113f20",
@@ -60,7 +60,7 @@
    "suspect": false
   },
   {
-   "share": 0.022218519135699607,
+   "share": 0.020790483072989047,
    "file": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
    "build_id": "a01740529db05d19952b4870bfbe06487a452ad6",
    "function": "inflate",
@@ -71,29 +71,7 @@
    "suspect": false
   },
   {
-   "share": 0.017219352330167196,
-   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
-   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
-   "function": "at_197a40",
-   "offset": 1669696,
-   "size": 1758,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.015108593012275733,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_143120",
-   "offset": 1323296,
-   "size": 2882,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.013108926290062767,
+   "share": 0.017399521930068374,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "at_1d0ec0",
@@ -104,7 +82,18 @@
    "suspect": false
   },
   {
-   "share": 0.01299783369438427,
+   "share": 0.017232753349269,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_143120",
+   "offset": 1323296,
+   "size": 2882,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.015453888487408972,
    "file": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
    "build_id": "a01740529db05d19952b4870bfbe06487a452ad6",
    "function": "at_49a0",
@@ -115,7 +104,18 @@
    "suspect": false
   },
   {
-   "share": 0.010942620674332056,
+   "share": 0.015287119906609595,
+   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
+   "function": "at_197a40",
+   "offset": 1669696,
+   "size": 1758,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.012952359775418311,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "at_143c70",
@@ -126,7 +126,7 @@
    "suspect": false
   },
   {
-   "share": 0.008276398378048102,
+   "share": 0.00872755572850075,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "at_10a450",
@@ -137,40 +137,7 @@
    "suspect": false
   },
   {
-   "share": 0.0067211020385491305,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_2255b0",
-   "offset": 2250160,
-   "size": 394,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.00622118535799589,
-   "file": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
-   "build_id": "a01740529db05d19952b4870bfbe06487a452ad6",
-   "function": "adler32_z",
-   "offset": 33600,
-   "size": 1686,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.006165639060156641,
-   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
-   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
-   "function": "at_b23c0",
-   "offset": 730048,
-   "size": 6290,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.005943453868799645,
+   "share": 0.008171660459169493,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "at_1e8470",
@@ -181,7 +148,7 @@
    "suspect": false
   },
   {
-   "share": 0.005610176081764151,
+   "share": 0.007393407082105731,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "at_1171d0",
@@ -192,139 +159,29 @@
    "suspect": false
   },
   {
-   "share": 0.005554629783924902,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_1e1100",
-   "offset": 1970432,
-   "size": 6543,
+   "share": 0.0070042803935738505,
+   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
+   "function": "at_b23c0",
+   "offset": 730048,
+   "size": 6290,
    "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.005332444592567906,
+   "share": 0.006670743231975096,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_173940",
-   "offset": 1521984,
-   "size": 3500,
+   "function": "at_2255b0",
+   "offset": 2250160,
+   "size": 394,
    "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.005332444592567906,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_19b480",
-   "offset": 1684608,
-   "size": 4286,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.005221351996889407,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_225ec0",
-   "offset": 2252480,
-   "size": 251,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.005110259401210909,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_1da880",
-   "offset": 1943680,
-   "size": 6282,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.00505471310337166,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "_PyObject_GenericGetAttrWithDict",
-   "offset": 1530592,
-   "size": 1728,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.004999166805532411,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_171520",
-   "offset": 1512736,
-   "size": 4836,
-   "improve": "no_door:NoPaddingNearby",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.004388157529300672,
-   "file": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
-   "build_id": "a01740529db05d19952b4870bfbe06487a452ad6",
-   "function": "crc32_z",
-   "offset": 35808,
-   "size": 2866,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.004221518635782925,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_12c7f0",
-   "offset": 1230832,
-   "size": 598,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.004221518635782925,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_170360",
-   "offset": 1508192,
-   "size": 1698,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.004110426040104427,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_208770",
-   "offset": 2131824,
-   "size": 834,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.004054879742265178,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_16ff20",
-   "offset": 1507104,
-   "size": 1082,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.003999333444425929,
+   "share": 0.006448385124242593,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "at_170ac0",
@@ -335,84 +192,106 @@
    "suspect": false
   },
   {
-   "share": 0.003999333444425929,
-   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
-   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
-   "function": "at_198440",
-   "offset": 1672256,
-   "size": 390,
+   "share": 0.006170437489576964,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_1e1100",
+   "offset": 1970432,
+   "size": 6543,
    "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.003888240848747431,
+   "share": 0.006003668908777586,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_1a17a0",
-   "offset": 1709984,
-   "size": 3573,
+   "function": "at_173940",
+   "offset": 1521984,
+   "size": 3500,
    "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.003832694550908182,
+   "share": 0.006003668908777586,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_1622b0",
-   "offset": 1450672,
-   "size": 3019,
+   "function": "at_1da880",
+   "offset": 1943680,
+   "size": 6282,
    "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.003777148253068933,
+   "share": 0.005948079381844461,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_16f3c0",
-   "offset": 1504192,
-   "size": 804,
-   "improve": "no_door:NoPaddingNearby",
+   "function": "at_225ec0",
+   "offset": 2252480,
+   "size": 251,
+   "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.003777148253068933,
+   "share": 0.005670131747178831,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_16f6f0",
-   "offset": 1505008,
+   "function": "at_113830",
+   "offset": 1128496,
+   "size": 1297,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.005670131747178831,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_16ff20",
+   "offset": 1507104,
    "size": 1082,
    "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.003721601955229684,
-   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
-   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
-   "function": "at_1972e0",
-   "offset": 1667808,
-   "size": 1023,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.0036660556573904347,
+   "share": 0.0056145422202457055,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_13dbc0",
-   "offset": 1301440,
-   "size": 7290,
+   "function": "at_208770",
+   "offset": 2131824,
+   "size": 834,
    "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.0036660556573904347,
+   "share": 0.00555895269331258,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_171520",
+   "offset": 1512736,
+   "size": 4836,
+   "improve": "no_door:NoPaddingNearby",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.005447773639446329,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_170360",
+   "offset": 1508192,
+   "size": 1698,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.005392184112513202,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "at_14bae0",
@@ -423,7 +302,84 @@
    "suspect": false
   },
   {
-   "share": 0.0036105093595511857,
+   "share": 0.005392184112513202,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_16f6f0",
+   "offset": 1505008,
+   "size": 1082,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.005392184112513202,
+   "file": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
+   "build_id": "a01740529db05d19952b4870bfbe06487a452ad6",
+   "function": "adler32_z",
+   "offset": 33600,
+   "size": 1686,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.005003057423981322,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_1a17a0",
+   "offset": 1709984,
+   "size": 3573,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.005003057423981322,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_1cf580",
+   "offset": 1897856,
+   "size": 3039,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.004947467897048196,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_19b480",
+   "offset": 1684608,
+   "size": 4286,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.004725109789315693,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_12c7f0",
+   "offset": 1230832,
+   "size": 598,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.004502751681583189,
+   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
+   "function": "at_19b8a0",
+   "offset": 1685664,
+   "size": 1614,
+   "improve": "no_door:NoPaddingNearby",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.004391572627716938,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "at_1bb420",
@@ -434,7 +390,7 @@
    "suspect": false
   },
   {
-   "share": 0.0035549630617119367,
+   "share": 0.004391572627716938,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "at_1dd3c0",
@@ -443,8 +399,52 @@
    "improve": "no_door:NoPaddingNearby",
    "improved_by": null,
    "suspect": false
+  },
+  {
+   "share": 0.004335983100783813,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "_PyObject_GenericGetAttrWithDict",
+   "offset": 1530592,
+   "size": 1728,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.004280393573850686,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_16f3c0",
+   "offset": 1504192,
+   "size": 804,
+   "improve": "no_door:NoPaddingNearby",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.004169214519984435,
+   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
+   "function": "at_1972e0",
+   "offset": 1667808,
+   "size": 1023,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.004113624993051309,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_1712c0",
+   "offset": 1512128,
+   "size": 606,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
   }
  ],
- "kernel_or_idle": 0.12797867022162973,
- "not_known": 0.0009998333611064823
+ "kernel_or_idle": 0.09100005558952694,
+ "not_known": 0.0004447162154650064
 }

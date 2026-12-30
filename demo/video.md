@@ -11,7 +11,7 @@ Every picture is the lab as it is: no cuts within a command but where the text s
 | 1:20 | `kinship rollout`: 1 of 3, then 3 of 3. The counts go on | Now it goes into the memory that all machines share. First under one machine, then under all, while they work. Nothing restarts. |
 | 1:45 | A sleeping machine wakes. A new fork. `kinship spread` | One that slept wakes with it. New ones are born with it. And another family, for RL training, gets it after a check of its own. |
 | 2:05 | `kinship withdraw`: 0.2 s. `kinship share 100` | One command takes it back everywhere, in a fifth of a second. |
-| 2:20 | The picture `whole-jobs.svg` | Whole jobs, measured on and off by turns: agents do @AGENTS@% more work on the same machines. RL rollouts @RL@%. Preparing data @DATA@%. |
+| 2:20 | The picture `whole-jobs.svg` | Whole jobs, measured on and off by turns: agents do 17% more work on the same machines. RL rollouts 7%. Preparing data 4%. |
 | 2:40 | The flowchart of the README | Virtax keeps a machine's memory in layers. Kinship adds one operation: put a layer in below a machine that runs, and take it out again. |
 | 2:55 | The repository's address | Kinship. One faster function for every relative at once. |
 

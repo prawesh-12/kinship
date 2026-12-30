@@ -1,62 +1,70 @@
 # What was measured
 
-12th Gen Intel(R) Core(TM) i5-12450H, 6 processors, Linux 7.0.0-56-generic, 10 forks, 2026-12-29.
+12th Gen Intel(R) Core(TM) i5-12450H, 6 processors, Linux 7.0.0-56-generic, 10 forks, 2026-12-30.
 All of it ran in a VM inside a laptop. Machines inside a VM are slower than on a server.
 
 | Part | What | Middle or value | Worst | Runs |
 |---|---|---|---|---|
-| delivery | 5 given s | 0.051 | 0.101 | 5 |
-| delivery | 5 taken s | 0.14 | 0.241 | 5 |
-| delivery | 10 given s | 0.151 | 0.202 | 5 |
-| delivery | 10 taken s | 0.406 | 0.457 | 5 |
-| restart | 5 made s | 0.464 | 0.505 | 5 |
-| restart | 10 made s | 0.852 | 0.964 | 5 |
-| insert | insert ms | 24.912 | 1680.664 | 46 |
-| pause | without middle ms | 0.029 | | |
-| pause | without longest ms | 1.81 | 1.94 | 5 |
+| delivery | 5 given s | 0.064 | 0.067 | 5 |
+| delivery | 5 taken s | 0.161 | 0.221 | 5 |
+| delivery | 10 given s | 0.093 | 0.145 | 5 |
+| delivery | 10 taken s | 0.276 | 0.329 | 5 |
+| restart | 5 made s | 0.521 | 0.659 | 5 |
+| restart | 10 made s | 0.987 | 1.164 | 5 |
+| insert | insert ms | 0.399 | 5.434 | 36 |
+| pause | without middle ms | 0.031 | | |
+| pause | without longest ms | 2.94 | 4.55 | 5 |
 | pause | without changes | 0 | | |
-| pause | with middle ms | 0.029 | | |
-| pause | with longest ms | 11.5 | 15.64 | 5 |
-| pause | with changes | 177 | | |
-| speed | before adler | 3105 | | |
-| speed | before crc | 4170 | | |
-| speed | before unpack | 2364 | | |
-| speed | after adler | 10101 | | |
-| speed | after crc | 10098 | | |
-| speed | after unpack | 6110 | | |
+| pause | with middle ms | 0.032 | | |
+| pause | with longest ms | 11.22 | 14.0 | 5 |
+| pause | with changes | 96 | | |
+| speed | before adler | 2836 | | |
+| speed | before crc | 3626 | | |
+| speed | before unpack | 2174 | | |
+| speed | after adler | 8920 | | |
+| speed | after crc | 8615 | | |
+| speed | after unpack | 5392 | | |
 | memory | shared kib | 20 | | |
 | memory | written into each kib | 200 | | |
 | memory | machines | 10 | | |
-| judge | adler32 z wrong-final first wrong call | 102 | 201 | 9 |
-| judge | adler32 z wrong-final missed | 1 | | |
-| judge | adler32 z wrong-late first wrong call | 2.0 | 8 | 10 |
-| judge | adler32 z wrong-late missed | 0 | | |
-| judge | crc32 z wrong-tail first wrong call | 1.0 | 2 | 10 |
-| judge | crc32 z wrong-tail missed | 0 | | |
-| control | verdicts | 63 | | |
-| control | calls | 17660 | | |
+| judge | adler32 z wrong-final judgements | 30 | | |
+| judge | adler32 z wrong-final calls each | 1000 | | |
+| judge | adler32 z wrong-final first wrong call | 67.0 | 338 | 30 |
+| judge | adler32 z wrong-final wrong calls | 149 | | |
+| judge | adler32 z wrong-final missed of 100 calls | [182, 300] | | |
+| judge | adler32 z wrong-final missed of 300 calls | [17, 90] | | |
+| judge | adler32 z wrong-final missed of 1000 calls | [0, 30] | | |
+| judge | adler32 z wrong-late judgements | 30 | | |
+| judge | adler32 z wrong-late calls each | 1000 | | |
+| judge | adler32 z wrong-late first wrong call | 2.0 | 12 | 30 |
+| judge | adler32 z wrong-late wrong calls | 9122 | | |
+| judge | adler32 z wrong-late missed of 100 calls | [0, 300] | | |
+| judge | adler32 z wrong-late missed of 300 calls | [0, 90] | | |
+| judge | adler32 z wrong-late missed of 1000 calls | [0, 30] | | |
+| judge | crc32 z wrong-tail judgements | 10 | | |
+| judge | crc32 z wrong-tail calls each | 1000 | | |
+| judge | crc32 z wrong-tail first wrong call | 2.0 | 3 | 10 |
+| judge | crc32 z wrong-tail wrong calls | 6273 | | |
+| judge | crc32 z wrong-tail missed of 100 calls | [8, 100] | | |
+| judge | crc32 z wrong-tail missed of 300 calls | [0, 30] | | |
+| judge | crc32 z wrong-tail missed of 1000 calls | [0, 10] | | |
+| control | verdicts | 64 | | |
+| control | calls | 19000 | | |
 | control | old against old different | 0 | | |
-| stop | middle ms | 45.152 | 52.658 | 59 |
-| stop | longest ms | 248.602 | 395.262 | 59 |
-| observer | without adler | 10052 | | |
-| observer | without crc | 10384 | | |
-| observer | without unpack | 6144 | | |
-| observer | with adler | 10132 | | |
-| observer | with crc | 10034 | | |
-| observer | with unpack | 6056 | | |
-| tries | adler32 z by recorded accepted | 3 | | |
-| tries | adler32 z by recorded refused | 9 | | |
-| tries | adler32 z by claude-opus-5-6 accepted | 3 | | |
-| tries | adler32 z by claude-opus-5-6 refused | 9 | | |
-| tries | adler32 z by fake accepted | 1 | | |
-| tries | adler32 z by fake refused | 3 | | |
-| tries | adler32 z by accepted | 0 | | |
-| tries | adler32 z by refused | 1 | | |
-| tries | crc32 z by claude-opus-5-6 accepted | 2 | | |
-| tries | crc32 z by claude-opus-5-6 refused | 3 | | |
-| watch | rounds | 13 | | |
-| watch | calls | 2400 | | |
-| watch | withdrawn | 1 | | |
-| scout | of the point s | 0.37 | 0.399 | 5 |
-| scout | of a running relative s | 0.51 | 0.816 | 5 |
-| scout | relative stood still ms | 26.2 | | |
+| stop | middle ms | 39.681 | 47.913 | 64 |
+| stop | longest ms | 215.428 | 283.281 | 64 |
+| observer | without adler | 8923 | | |
+| observer | without crc | 8928 | | |
+| observer | without unpack | 5762 | | |
+| observer | with adler | 8536 | | |
+| observer | with crc | 8392 | | |
+| observer | with unpack | 5499 | | |
+| observer | same against same percent | 1.1 | | |
+| tries | at 374dc0 by claude-opus-5-6, recorded accepted | 6 | | |
+| tries | at 374dc0 by claude-opus-5-6, recorded refused | 6 | | |
+| watch | rounds | 5 | | |
+| watch | calls | 1000 | | |
+| watch | withdrawn | 0 | | |
+| scout | of the point s | 0.365 | 0.416 | 5 |
+| scout | of a running relative s | 0.919 | 0.93 | 5 |
+| scout | relative stood still ms | 24.0 | | |

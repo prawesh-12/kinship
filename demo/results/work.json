@@ -2,67 +2,67 @@
   "agent": {
     "improvements": [
       {
-        "id": "at_374dc0-1",
-        "author": "claude-opus-5-6, recorded"
+        "id": "at_374dc0-4",
+        "author": "claude-opus-5-6"
       },
       {
-        "id": "at_374dc0-2",
-        "author": "claude-opus-5-6, recorded"
+        "id": "at_34f0-4",
+        "author": "claude-opus-5-6"
       },
       {
-        "id": "at_34f0-1",
+        "id": "at_374dc0-5",
         "author": "claude-opus-5-6"
       }
     ],
-    "rounds": 5,
-    "machines": 3,
+    "rounds": 8,
+    "machines": 2,
     "kinds": {
       "install": {
-        "before": 2.74,
-        "after": 2.7,
-        "faster_percent": 1.1,
-        "worst_percent": -1.1,
-        "best_percent": 3.0,
-        "same_against_same_percent": 0.7
+        "before": 2.54,
+        "after": 2.51,
+        "faster_percent": 0.6,
+        "worst_percent": -3.4,
+        "best_percent": 4.1,
+        "same_against_same_percent": 0.8
       },
       "clone": {
-        "before": 2.94,
-        "after": 2.29,
-        "faster_percent": 28.5,
-        "worst_percent": 27.0,
-        "best_percent": 29.8,
-        "same_against_same_percent": 0.3
+        "before": 2.8,
+        "after": 2.0,
+        "faster_percent": 40.2,
+        "worst_percent": 33.5,
+        "best_percent": 48.0,
+        "same_against_same_percent": 0.4
       },
       "unpack": {
-        "before": 0.58,
-        "after": 0.54,
-        "faster_percent": 7.4,
-        "worst_percent": -3.5,
-        "best_percent": 18.4,
-        "same_against_same_percent": 1.8
+        "before": 0.545,
+        "after": 0.5,
+        "faster_percent": 9.7,
+        "worst_percent": -1.9,
+        "best_percent": 18.0,
+        "same_against_same_percent": 2.7
       },
       "test": {
-        "before": 3.24,
-        "after": 2.9,
-        "faster_percent": 12.1,
-        "worst_percent": 8.6,
-        "best_percent": 15.8,
-        "same_against_same_percent": 0.9
+        "before": 3.04,
+        "after": 2.595,
+        "faster_percent": 16.9,
+        "worst_percent": 13.7,
+        "best_percent": 23.2,
+        "same_against_same_percent": 1.2
       },
       "whole job": {
-        "before": 9.51,
-        "after": 8.405,
-        "faster_percent": 12.8,
-        "worst_percent": 10.8,
-        "best_percent": 15.0,
-        "same_against_same_percent": 0.4
+        "before": 8.905,
+        "after": 7.6,
+        "faster_percent": 17.4,
+        "worst_percent": 14.5,
+        "best_percent": 19.8,
+        "same_against_same_percent": 0.5
       }
     }
   },
   "data": {
     "improvements": [
       {
-        "id": "at_34f0-2",
+        "id": "at_34f0-3",
         "author": "claude-opus-5-6"
       },
       {
@@ -70,57 +70,67 @@
         "author": "claude-opus-5-6"
       }
     ],
-    "rounds": 5,
-    "machines": 3,
+    "rounds": 8,
+    "machines": 2,
     "kinds": {
       "shard": {
-        "before": 4.815,
-        "after": 4.64,
-        "faster_percent": 5.0,
-        "worst_percent": 0.4,
-        "best_percent": 9.6,
-        "same_against_same_percent": 1.4
+        "before": 3.93,
+        "after": 3.765,
+        "faster_percent": 4.4,
+        "worst_percent": 2.1,
+        "best_percent": 8.0,
+        "same_against_same_percent": 1.0
       },
       "whole job": {
-        "before": 4.815,
-        "after": 4.64,
-        "faster_percent": 5.0,
-        "worst_percent": 0.4,
-        "best_percent": 9.6,
-        "same_against_same_percent": 1.4
+        "before": 3.93,
+        "after": 3.765,
+        "faster_percent": 4.4,
+        "worst_percent": 2.1,
+        "best_percent": 8.0,
+        "same_against_same_percent": 1.0
       }
     }
   },
   "rl": {
+    "rounds": 60,
+    "rounds_left_out": 0,
+    "rollouts": 1440,
+    "machines": 3,
+    "kinds": {
+      "one rollout": {
+        "before": 2.363,
+        "after": 2.215,
+        "faster_percent": 6.95,
+        "low_percent": 5.02,
+        "high_percent": 8.85,
+        "same_against_same_percent": 1.09,
+        "same_low_percent": -1.46,
+        "same_high_percent": 3.6
+      },
+      "one rollout, by the clock": {
+        "before": 2.502,
+        "after": 2.353,
+        "faster_percent": 6.59,
+        "low_percent": 4.66,
+        "high_percent": 8.47,
+        "same_against_same_percent": 0.98,
+        "same_low_percent": -1.52,
+        "same_high_percent": 3.43
+      }
+    },
     "improvements": [
       {
         "id": "at_374dc0-3",
-        "author": "claude-opus-5-6, recorded"
+        "author": "claude-opus-5-6"
       },
       {
         "id": "at_374dc0-4",
-        "author": "claude-opus-5-6, recorded"
-      }
-    ],
-    "rounds": 5,
-    "machines": 3,
-    "kinds": {
-      "seconds of the task": {
-        "before": 2.129,
-        "after": 2.046,
-        "faster_percent": 4.4,
-        "worst_percent": -4.6,
-        "best_percent": 8.5,
-        "same_against_same_percent": 3.9
+        "author": "claude-opus-5-6"
       },
-      "rollouts a minute": {
-        "before": 61.5,
-        "after": 64.0,
-        "faster_percent": 4.9,
-        "worst_percent": -9.2,
-        "best_percent": 28.0,
-        "same_against_same_percent": 12.5
+      {
+        "id": "at_34f0-3",
+        "author": "claude-opus-5-6"
       }
-    }
+    ]
   }
 }

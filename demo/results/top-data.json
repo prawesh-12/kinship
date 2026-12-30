@@ -1,11 +1,11 @@
 {
- "machines": 3,
- "seconds": 60,
- "answers": 18003,
- "parent": "mch_3bab710222bfa1798f77.18f5c9ce0727dd92",
+ "machines": 2,
+ "seconds": 90,
+ "answers": 18002,
+ "parent": "mch_f48a0f8533a4c3ef9011.18f5effa36080beb",
  "lines": [
   {
-   "share": 0.11370327167694273,
+   "share": 0.10837684701699811,
    "file": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
    "build_id": "a01740529db05d19952b4870bfbe06487a452ad6",
    "function": "at_3340",
@@ -16,7 +16,7 @@
    "suspect": false
   },
   {
-   "share": 0.05249125145809032,
+   "share": 0.0539940006665926,
    "file": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
    "build_id": "a01740529db05d19952b4870bfbe06487a452ad6",
    "function": "at_34f0",
@@ -27,7 +27,7 @@
    "suspect": false
   },
   {
-   "share": 0.039771149252902295,
+   "share": 0.0443284079546717,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "_PyEval_EvalFrameDefault",
@@ -38,18 +38,7 @@
    "suspect": false
   },
   {
-   "share": 0.0338832416819419,
-   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
-   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
-   "function": "at_197a40",
-   "offset": 1669696,
-   "size": 1758,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.028328611898016998,
+   "share": 0.031385401622041995,
    "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
    "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
    "function": "at_b23c0",
@@ -60,7 +49,18 @@
    "suspect": false
   },
   {
-   "share": 0.0226628895184136,
+   "share": 0.02777469170092212,
+   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
+   "function": "at_197a40",
+   "offset": 1669696,
+   "size": 1758,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.025274969447839128,
    "file": "/usr/lib/x86_64-linux-gnu/libxml2.so.16.1.2",
    "build_id": "855590910780b5fe6ea4428e87c9a957d86a5923",
    "function": "at_29a70",
@@ -71,7 +71,7 @@
    "suspect": false
   },
   {
-   "share": 0.021718602455146365,
+   "share": 0.02371958671258749,
    "file": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
    "build_id": "a01740529db05d19952b4870bfbe06487a452ad6",
    "function": "at_a1f0",
@@ -82,7 +82,7 @@
    "suspect": false
   },
   {
-   "share": 0.02077431539187913,
+   "share": 0.022441950894345072,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "at_191660",
@@ -93,18 +93,7 @@
    "suspect": false
   },
   {
-   "share": 0.020052213519968894,
-   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
-   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
-   "function": "at_b20a0",
-   "offset": 729248,
-   "size": 532,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.01927456535021941,
+   "share": 0.0212198644595045,
    "file": "/usr/lib/x86_64-linux-gnu/libxml2.so.16.1.2",
    "build_id": "855590910780b5fe6ea4428e87c9a957d86a5923",
    "function": "at_878a0",
@@ -115,18 +104,7 @@
    "suspect": false
   },
   {
-   "share": 0.01694162084097095,
-   "file": "/usr/lib/x86_64-linux-gnu/libxml2.so.16.1.2",
-   "build_id": "855590910780b5fe6ea4428e87c9a957d86a5923",
-   "function": "xmlFreeNodeList",
-   "offset": 355440,
-   "size": 999,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.016219518969060712,
+   "share": 0.019886679257860237,
    "file": "/usr/lib/x86_64-linux-gnu/libxml2.so.16.1.2",
    "build_id": "855590910780b5fe6ea4428e87c9a957d86a5923",
    "function": "at_88e00",
@@ -137,7 +115,18 @@
    "suspect": false
   },
   {
-   "share": 0.01516413931011498,
+   "share": 0.018164648372403065,
+   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
+   "function": "at_b20a0",
+   "offset": 729248,
+   "size": 532,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.017220308854571716,
    "file": "/usr/lib/x86_64-linux-gnu/libxml2.so.16.1.2",
    "build_id": "855590910780b5fe6ea4428e87c9a957d86a5923",
    "function": "at_87200",
@@ -148,18 +137,7 @@
    "suspect": false
   },
   {
-   "share": 0.014497583736043993,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_117d30",
-   "offset": 1146160,
-   "size": 1052,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.013942120757651503,
+   "share": 0.01716475947116987,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "at_1bfa00",
@@ -170,29 +148,7 @@
    "suspect": false
   },
   {
-   "share": 0.012942287396545021,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_1171d0",
-   "offset": 1143248,
-   "size": 2306,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.012942287396545021,
-   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
-   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
-   "function": "at_b0f30",
-   "offset": 724784,
-   "size": 207,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.012553463311670277,
+   "share": 0.01427619153427397,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
    "function": "PyUnicode_New",
@@ -203,18 +159,40 @@
    "suspect": false
   },
   {
-   "share": 0.011998000333277787,
-   "file": "/usr/lib/python3/dist-packages/lxml/etree.cpython-314-x86_64-linux-gnu.so",
-   "build_id": "bdb69310cd3222e9595a71ae74863cd18fa1b73a",
-   "function": "at_e3e50",
-   "offset": 933456,
-   "size": 563,
-   "improve": "no_door:NoPaddingNearby",
+   "share": 0.013665148316853682,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_117d30",
+   "offset": 1146160,
+   "size": 1052,
+   "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.011609176248403043,
+   "share": 0.012943006332629708,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_1171d0",
+   "offset": 1143248,
+   "size": 2306,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.012665259415620486,
+   "file": "/usr/lib/x86_64-linux-gnu/libxml2.so.16.1.2",
+   "build_id": "855590910780b5fe6ea4428e87c9a957d86a5923",
+   "function": "xmlFreeNodeList",
+   "offset": 355440,
+   "size": 999,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.012331963115209421,
    "file": "/usr/lib/x86_64-linux-gnu/libxml2.so.16.1.2",
    "build_id": "855590910780b5fe6ea4428e87c9a957d86a5923",
    "function": "xmlStrEqual",
@@ -225,18 +203,7 @@
    "suspect": false
   },
   {
-   "share": 0.011164805865689052,
-   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
-   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
-   "function": "__libc_malloc",
-   "offset": 740816,
-   "size": 340,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.011109259567849803,
+   "share": 0.011887568047994667,
    "file": "/usr/lib/x86_64-linux-gnu/libxml2.so.16.1.2",
    "build_id": "855590910780b5fe6ea4428e87c9a957d86a5923",
    "function": "at_29920",
@@ -247,18 +214,18 @@
    "suspect": false
   },
   {
-   "share": 0.010942620674332056,
+   "share": 0.010832129763359627,
    "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
    "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
-   "function": "at_19b8a0",
-   "offset": 1685664,
-   "size": 1614,
-   "improve": "no_door:NoPaddingNearby",
+   "function": "__libc_malloc",
+   "offset": 740816,
+   "size": 340,
+   "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.010553796589457314,
+   "share": 0.010721030996555938,
    "file": "/usr/lib/python3/dist-packages/lxml/etree.cpython-314-x86_64-linux-gnu.so",
    "build_id": "bdb69310cd3222e9595a71ae74863cd18fa1b73a",
    "function": "at_138d00",
@@ -269,51 +236,7 @@
    "suspect": false
   },
   {
-   "share": 0.010498250291618064,
-   "file": "/usr/lib/python3/dist-packages/lxml/etree.cpython-314-x86_64-linux-gnu.so",
-   "build_id": "bdb69310cd3222e9595a71ae74863cd18fa1b73a",
-   "function": "at_13f950",
-   "offset": 1309008,
-   "size": 2991,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.00905404654779759,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "PyType_GenericAlloc",
-   "offset": 1140816,
-   "size": 1376,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.008942953952119092,
-   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
-   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
-   "function": "__libc_free",
-   "offset": 742176,
-   "size": 455,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.008831861356440594,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "_PyObject_GenericGetAttrWithDict",
-   "offset": 1530592,
-   "size": 1728,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.008609676165083598,
+   "share": 0.01060993222975225,
    "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
    "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
    "function": "at_19a010",
@@ -324,18 +247,18 @@
    "suspect": false
   },
   {
-   "share": 0.0084985835694051,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_1c8470",
-   "offset": 1868912,
-   "size": 1051,
+   "share": 0.010054438395733807,
+   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
+   "function": "at_b0f30",
+   "offset": 724784,
+   "size": 207,
    "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.0083874909737266,
+   "share": 0.009943339628930119,
    "file": "/usr/lib/python3/dist-packages/lxml/etree.cpython-314-x86_64-linux-gnu.so",
    "build_id": "bdb69310cd3222e9595a71ae74863cd18fa1b73a",
    "function": "at_bb9c0",
@@ -346,62 +269,51 @@
    "suspect": false
   },
   {
-   "share": 0.008220852080208854,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_2e3d30",
-   "offset": 3030320,
-   "size": 575,
-   "improve": "can_have_a_door",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.008220852080208854,
+   "share": 0.009721142095322741,
    "file": "/usr/lib/python3/dist-packages/lxml/etree.cpython-314-x86_64-linux-gnu.so",
    "build_id": "bdb69310cd3222e9595a71ae74863cd18fa1b73a",
-   "function": "at_774d0",
-   "offset": 488656,
-   "size": 880,
+   "function": "at_13f950",
+   "offset": 1309008,
+   "size": 2991,
    "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.008165305782369604,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_13bd30",
-   "offset": 1293616,
-   "size": 2234,
-   "improve": "no_door:NoPaddingNearby",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.007498750208298617,
-   "file": "/usr/lib/x86_64-linux-gnu/libxml2.so.16.1.2",
-   "build_id": "855590910780b5fe6ea4428e87c9a957d86a5923",
-   "function": "at_8a210",
-   "offset": 565776,
-   "size": 3805,
-   "improve": "no_door:NoPaddingNearby",
-   "improved_by": null,
-   "suspect": false
-  },
-  {
-   "share": 0.007443203910459368,
-   "file": "/usr/bin/python3.14",
-   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_106f90",
-   "offset": 1077136,
-   "size": 1006,
+   "share": 0.00955449394511721,
+   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
+   "function": "__libc_free",
+   "offset": 742176,
+   "size": 455,
    "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.0073321113147808694,
+   "share": 0.009332296411509832,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_12c7f0",
+   "offset": 1230832,
+   "size": 598,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.009332296411509832,
+   "file": "/usr/lib/python3/dist-packages/lxml/etree.cpython-314-x86_64-linux-gnu.so",
+   "build_id": "bdb69310cd3222e9595a71ae74863cd18fa1b73a",
+   "function": "at_e3e50",
+   "offset": 933456,
+   "size": 563,
+   "improve": "no_door:NoPaddingNearby",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.009276747028107988,
    "file": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
    "build_id": "a01740529db05d19952b4870bfbe06487a452ad6",
    "function": "at_6f20",
@@ -412,18 +324,62 @@
    "suspect": false
   },
   {
-   "share": 0.0071654724212631225,
+   "share": 0.008665703810687701,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "PyTuple_New",
-   "offset": 1100112,
-   "size": 596,
+   "function": "at_13bd30",
+   "offset": 1293616,
+   "size": 2234,
+   "improve": "no_door:NoPaddingNearby",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.008554605043884013,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "_PyObject_GenericGetAttrWithDict",
+   "offset": 1530592,
+   "size": 1728,
    "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   },
   {
-   "share": 0.0068877409320668775,
+   "share": 0.008554605043884013,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_106f90",
+   "offset": 1077136,
+   "size": 1006,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.00838795689367848,
+   "file": "/usr/lib/python3/dist-packages/lxml/etree.cpython-314-x86_64-linux-gnu.so",
+   "build_id": "bdb69310cd3222e9595a71ae74863cd18fa1b73a",
+   "function": "at_774d0",
+   "offset": 488656,
+   "size": 880,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.00811020997666926,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_1c8470",
+   "offset": 1868912,
+   "size": 1051,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.007943561826463726,
    "file": "/usr/lib/x86_64-linux-gnu/libxml2.so.16.1.2",
    "build_id": "855590910780b5fe6ea4428e87c9a957d86a5923",
    "function": "at_89a50",
@@ -434,17 +390,61 @@
    "suspect": false
   },
   {
-   "share": 0.0066655557407098815,
+   "share": 0.007610265526052661,
    "file": "/usr/bin/python3.14",
    "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
-   "function": "at_12c7f0",
-   "offset": 1230832,
-   "size": 598,
+   "function": "PyType_GenericAlloc",
+   "offset": 1140816,
+   "size": 1376,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.007443617375847128,
+   "file": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+   "build_id": "9851d79b1f32e900a27f8d0a68e29d750303f0c6",
+   "function": "at_19b8a0",
+   "offset": 1685664,
+   "size": 1614,
+   "improve": "no_door:NoPaddingNearby",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.007276969225641595,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_2e3d30",
+   "offset": 3030320,
+   "size": 575,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.006999222308632374,
+   "file": "/usr/bin/python3.14",
+   "build_id": "d2df22508afe0934bbc41f972db72d910a8a21b2",
+   "function": "at_317390",
+   "offset": 3240848,
+   "size": 1416,
+   "improve": "can_have_a_door",
+   "improved_by": null,
+   "suspect": false
+  },
+  {
+   "share": 0.006721475391623153,
+   "file": "/usr/lib/x86_64-linux-gnu/libxml2.so.16.1.2",
+   "build_id": "855590910780b5fe6ea4428e87c9a957d86a5923",
+   "function": "at_7fbf0",
+   "offset": 523248,
+   "size": 304,
    "improve": "can_have_a_door",
    "improved_by": null,
    "suspect": false
   }
  ],
- "kernel_or_idle": 0.02066322279620063,
- "not_known": 0.00022218519135699605
+ "kernel_or_idle": 0.013831796467059216,
+ "not_known": 0.00011109876680368848
 }

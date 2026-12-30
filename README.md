@@ -12,26 +12,26 @@ All these machines run the same few libraries, and nobody can stop them to insta
 
 | Family | What each machine does, again and again | Same tasks, before and after |
 |---|---|---|
-| **AI agents** | `pip install`, `git clone`, `checkout` and `fsck`, unpacking archives, running a test suite. No network, and each fork in its own order | 9.51 to 8.40 s: **12.8% more work** |
-| **Data preparation** | web pages from `.warc.gz`, text out of the HTML, poor pages and duplicates dropped, `.jsonl.gz` written and read back | 4.82 to 4.64 s: **5.0% more work** |
-| **RL rollouts** | a new machine for each: clone, put in a change, run the tests, give the reward | 2.13 to 2.05 s: 4.4%, hardly more than the noise |
+| **AI agents** | `pip install`, `git clone`, `checkout` and `fsck`, unpacking archives, running a test suite. No network, and each fork in its own order | 8.90 to 7.60 s: **17.4% more work** |
+| **Data preparation** | web pages from `.warc.gz`, text out of the HTML, poor pages and duplicates dropped, `.jsonl.gz` written and read back | 3.93 to 3.77 s: **4.4% more work** |
+| **RL rollouts** | a new machine for each: clone, put in a change, run the tests, give the reward | 2.36 to 2.21 s: **7.0% more work** |
 
-`git clone` with its checks alone does 28.5% more. `pip install` gains nearly nothing (1.1%): its time goes to Python itself. These are whole tasks, processes and all, not a loop around one function. The old code against itself differs by 0.4% for the agents, 1.4% for the data and 3.9% for RL.
+`git clone` with its checks alone does 40% more. `pip install` gains nearly nothing (0.6%): its time goes to Python itself. These are whole tasks, processes and all, not a loop around one function. The old code against itself differs by 0.5% for the agents, 1.0% for the data and 1.1% for RL.
 
 What was replaced:
 
 | Function | Of | Who has the time | Faster, on live calls | Written by |
 |---|---|---|---|---|
-| `sha1_process` (`at_374dc0`) | git | 20% of the agents' time | 1.1 to 1.3 times | Claude, 2,432 bytes |
-| `inflate_fast` (`at_34f0`) | zlib | 7% of the agents', 5% of the data family's | 1.2 to 1.7 times | Claude, 1,392 bytes |
-| `longest_match` (`at_3340`) | zlib | 11% of the data family's | 1.1 to 1.3 times | Claude, 402 bytes |
-| `crc32_z`, `adler32_z` | zlib | under 1% of either | 2.4 and 3.3 times | Claude, 784 and 928 bytes |
+| `sha1_process` (`at_374dc0`) | git | 18% of the agents' time | 1.2 to 1.7 times | Claude, 2,432 bytes |
+| `inflate_fast` (`at_34f0`) | zlib | 7% of the agents', 5% of the data family's | 1.2 to 1.8 times | Claude, 1,392 bytes |
+| `longest_match` (`at_3340`) | zlib | 11% of the data family's | 1.1 to 1.2 times | Claude, 402 bytes |
+| `crc32_z`, `adler32_z` | zlib | under 1% of either | 2.4 and 3.1 times | Claude, 784 and 928 bytes |
 
-The last line is a warning we took to heart. We began with the two checksums, in a loop that does little else, and there each machine unzips 6.1 GB/s in place of 2.4. In real work nobody would notice. That is why `kinship top` looks first at what really runs ([agents](demo/results/top-agent.json), [data](demo/results/top-data.json)).
+The last line is a warning we took to heart. We began with the two checksums, in a loop that does little else, and there each machine unzips 5.4 GB/s in place of 2.2. In real work nobody would notice. That is why `kinship top` looks first at what really runs ([agents](demo/results/top-agent.json), [data](demo/results/top-data.json)).
 
 ## Two ways to gain
 
-**A long session** (an agent at work for hours, a data job) gets the faster function in the middle of its work. No restart, no lost state. From the record to the last of 10 running machines it takes 0.15 s.
+**A long session** (an agent at work for hours, a data job) gets the faster function in the middle of its work. No restart, no lost state. From the record to the last of 10 running machines it takes 0.09 s.
 
 **A short rollout** is over before anything could reach it. But it is born from the family's point, and has every improvement from birth. And `kinship spread ID` takes a version to every other family with the same build of the library: it is judged there anew, on that family's own calls, and a family where it fails, or gains nothing, is left out and told why. In our lab git's faster SHA-1 and `inflate_fast` went from the agents to the RL family. `inflate_fast` went to the data family, too, which has no git and was left out there.
 
@@ -108,21 +108,21 @@ This repository is the rest, and lies in the folder `kinship/` of that branch.
 
 ## Numbers
 
-Measured on 29 and 30 December 2026 in a VM with 6 processors, on a laptop (Intel i5-12450H). Machines inside a VM are slower than on a server.
+Measured on 30 December 2026 in a VM with 6 processors, on a laptop (Intel i5-12450H). Machines inside a VM are slower than on a server.
 
 **Whole jobs** ([work.json](demo/results/work.json)). The same tasks on the same machines, with the improvements given and taken by turns: with, without, without, with. Eight rounds, 2 machines at once, processor time. For RL, 60 short rounds.
 
 | What | Before | After | More work, middle | Worst round | Best | Old against old |
 |---|---|---|---|---|---|---|
-| **Agents, whole job** | 9.51 s | 8.40 s | +12.8% | +10.8% | +15.0% | 0.4% |
-| `git clone`, `checkout`, `fsck` | 2.94 s | 2.29 s | +28.5% | +27.0% | +29.8% | 0.3% |
-| clone, and run the tests | 3.24 s | 2.90 s | +12.1% | +8.6% | +15.8% | 0.9% |
-| unpack archives | 0.58 s | 0.54 s | +7.4% | -3.5% | +18.4% | 1.8% |
-| `pip install` | 2.74 s | 2.70 s | +1.1% | -1.1% | +3.0% | 0.7% |
-| **Data, whole job** (20 shards) | 4.82 s | 4.64 s | +5.0% | +0.4% | +9.6% | 1.4% |
-| **One RL rollout**, by the clock | 2.13 s | 2.05 s | +4.4% | -4.6% | +8.5% | 3.9% |
+| **Agents, whole job** | 8.90 s | 7.60 s | +17.4% | +14.5% | +19.8% | 0.5% |
+| `git clone`, `checkout`, `fsck` | 2.80 s | 2.00 s | +40.2% | +33.5% | +48.0% | 0.4% |
+| clone, and run the tests | 3.04 s | 2.60 s | +16.9% | +13.7% | +23.2% | 1.2% |
+| unpack archives | 0.55 s | 0.50 s | +9.7% | -1.9% | +18.0% | 2.7% |
+| `pip install` | 2.54 s | 2.51 s | +0.6% | -3.4% | +4.1% | 0.8% |
+| **Data, whole job** (20 shards) | 3.93 s | 3.77 s | +4.4% | +2.1% | +8.0% | 1.0% |
+| **One RL rollout** | 2.36 s | 2.21 s | +7.0% | | | 1.1% |
 
-A single rollout varies by more than the gain. So there are 1,440 of them, the same six in every turn, and the result is a range: the mean gain is @RL@% and lies between @RLLOW@ and @RLHIGH@% with 95% certainty. The old code against itself gives a range that includes zero.
+A single rollout varies by more than the gain. So there are 1,440 of them, the same six in every turn, and the result is a range: the mean gain is 7.0% and lies between 5.0 and 8.8% with 95% certainty. The old code against itself gives a range that includes zero.
 
 `demo/measure_work.py` makes these numbers. We did not change the workloads after we saw them.
 
@@ -130,13 +130,13 @@ A single rollout varies by more than the gain. So there are 1,440 of them, the s
 
 | What | Number |
 |---|---|
-| From the record to the last of 10 running machines | 0.15 s, at worst 0.20 s |
-| Two improvements back again | 0.41 s, at worst 0.46 s |
-| The other way: 10 new forks of a new point | 0.85 s, at worst 0.96 s, and the old ones' work is lost |
-| Longest pause a program saw in 25 s | 16 ms with 177 changes, 1.9 ms without any |
-| What `top` costs while it runs, at 100 samples a second | under 4%, about what two readings differ by anyway |
-| Making a scout, stopping it once, and removing it | 0.37 s |
-| How long a scout stands still for one judged call | 44 ms |
+| From the record to the last of 10 running machines | 0.09 s, at worst 0.14 s |
+| Two improvements back again | 0.28 s, at worst 0.33 s |
+| The other way: 10 new forks of a new point | 0.99 s, at worst 1.16 s, and the old ones' work is lost |
+| Longest pause a program saw in 25 s | 14 ms with 96 changes, 4.5 ms without any |
+| What `top` costs while it runs, at 100 samples a second | 5% of what five busy machines unzip. Two readings without it differ by 1.1% |
+| Making a scout, stopping it once, and removing it | 0.36 s |
+| How long a scout stands still for one judged call | 40 ms |
 
 It costs 20 KB of memory for two functions together, not for each machine. That saves little: the gain is time, and that nothing restarts.
 
@@ -148,8 +148,8 @@ This picture is that same checksum loop. It shows the delivery, and not what a r
 
 ## How do we know it is right?
 
-- **Old against old: 0 of 17,660 calls differed.** Each judged call runs the original twice.
-- **Wrong versions are caught.** Three were made by hand. Judged 10 times each on 300 calls, `wrong-late` and `wrong-tail` fell within 8 calls, every time. `wrong-final` is wrong in about 1 call of 100, and is the reason to go on judging: 9 of 10 judgements caught it, at about the 100th call, and **one did not**.
+- **Old against old: 0 of 19,000 calls differed.** Each judged call runs the original twice.
+- **Wrong versions are caught.** Three were made by hand. `wrong-late` and `wrong-tail` fell within 12 calls, every time. `wrong-final` is wrong in 149 of 30,000 calls, about 1 in 200. 300 calls missed it 17 times of 90. So all machines get a version only after 1,000 calls, which caught it in all 30 judgements. By the numbers they would miss it about once in 150 times. That is the reason to go on judging.
 - **One was given out on purpose.** We forced `wrong-final` past the judge to every machine. `watch` found it in its first round and took it back by itself. A rollout of another wrong one stopped at its first machine.
 - **Every way to come to an improvement was tried:** running, asleep, a new fork of the old point, a fork of an improved fork, after a restart of the worker, and the withdrawal in each case.
 - **After a crash of the server** (ours ran out of memory once, by our own tests) two layers were nowhere any more: no machine had them at that moment. The tool now makes such layers again from their record, which has every byte.
