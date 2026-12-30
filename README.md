@@ -22,9 +22,9 @@ What was replaced:
 
 | Function | Of | Who has the time | Faster, on live calls | Written by |
 |---|---|---|---|---|
-| `sha1_process` | git | 20% of the agents' time | 1.1 to 1.3 times | Claude, 2,432 bytes |
-| `inflate_fast` | zlib | 7% of the agents', 5% of the data family's | 1.2 to 1.7 times | Claude, 1,392 bytes |
-| `longest_match` | zlib | 11% of the data family's | 1.1 to 1.3 times | Claude, 402 bytes |
+| `sha1_process` (`at_374dc0`) | git | 20% of the agents' time | 1.1 to 1.3 times | Claude, 2,432 bytes |
+| `inflate_fast` (`at_34f0`) | zlib | 7% of the agents', 5% of the data family's | 1.2 to 1.7 times | Claude, 1,392 bytes |
+| `longest_match` (`at_3340`) | zlib | 11% of the data family's | 1.1 to 1.3 times | Claude, 402 bytes |
 | `crc32_z`, `adler32_z` | zlib | under 1% of either | 2.4 and 3.3 times | Claude, 784 and 928 bytes |
 
 The last line is a warning we took to heart. We began with the two checksums, in a loop that does little else, and there each machine unzips 6.1 GB/s in place of 2.4. In real work nobody would notice. That is why `kinship top` looks first at what really runs ([agents](demo/results/top-agent.json), [data](demo/results/top-data.json)).
@@ -183,22 +183,22 @@ The tool only reads family machines. It changes them through records that the wo
 
 ## Build and run
 
-You need Linux on x86-64 with KVM and QEMU, 8 GB of free memory and 60 GB of disk. The host module is loaded in a VM only. On your own computer:
+You need Linux on x86-64 with KVM and QEMU, 10 GB of free memory and 60 GB of disk. The host module is loaded in a VM only. On your own computer:
 
 ```bash
 # Our branch of virtax, and this repository inside of it. The path must have no spaces.
 git clone --branch kinship @VIRTAX@ virtax
 git clone @KINSHIP@ virtax/kinship
 cd virtax/kinship
-demo/vm/start.sh                                  # a VM in ~/kinship/vm, or in the folder that LAB names
+demo/vm/start.sh                                  # a VM in ~/kinship/vm. 3 minutes
 demo/vm/sync.sh                                   # copies the source into the VM
 ```
 
-The VM's disk grows to about 25 GB. Then in the VM (`demo/vm/kin` opens a shell there):
+For another folder set LAB, for each command here. The VM's disk grows to about 25 GB. Then in the VM (`demo/vm/kin` opens a shell there):
 
 ```bash
 cd ~/virtax
-kinship/demo/vm/install.sh                        # virtax 0.1.23, pinned
+kinship/demo/vm/install.sh                        # virtax 0.1.23, pinned. It warns of a pool larger than the disk: it takes only what is used
 ./setup; . ~/.cargo/env                           # virtax's own tools: Rust, Zig, Go, clang. 8 minutes
 kinship/demo/vm/build.sh                          # our worker, vmm and module, about 5 minutes
 kinship/demo/vm/build.sh kinship kinship-twin
@@ -209,7 +209,7 @@ kinship/demo/family.sh 1 rl                       # the image that rollouts are 
 kinship/demo/demo.sh                              # the story in eight parts. --auto checks each part, in 12 minutes
 ```
 
-If `./setup` ends with a Python package whose hash does not match, and says that "someone may have tampered with them", it has not installed that package. Only virtax's own kernel tests need it. Go on with `./setup --go-modules; . ~/.cargo/env`.
+If `./setup` ends with a Python package whose hash does not match (`charset-normalizer`, on 30 December 2026), and says that "someone may have tampered with them", it has not installed that package. Only virtax's own kernel tests need it. Go on with `./setup --go-modules; . ~/.cargo/env`.
 
 The whole loop with no hand on it is `$K cycle --rounds 2 --spread --with 'COMMAND'`. On the agents' family it took 58 minutes with Claude: it found git's SHA-1 and then `inflate_fast`, refused one version that was right but hardly faster, gave out both functions, spread them to the other families, and judged all of it again. [What it said on the way](demo/results/cycle-agents.jsonl).
 
@@ -219,8 +219,8 @@ To have a model write the versions, run `demo/vm/brain.py` on your computer, wit
 K=~/virtax/kinship/demo/vm/k
 export KINSHIP_FAMILY=agent                       # or data, or rl
 $K top                                            # where the family spends its time
-$K propose CARD --with 'COMMAND'                  # new versions, until one is right and faster
-$K rollout CARD TRY                               # to 5, 25 and 100% of the family, judged at each step
+$K propose CARD --with 'COMMAND'                  # new versions, until one is right and faster. CARD: functions/git/at_374dc0/card.json
+$K rollout CARD TRY                               # to 5, 25 and 100% of the family, judged at each step. TRY: the folder that propose names
 $K spread at_374dc0-1                             # to every other family
 $K status                                         # what every machine has, read from its memory
 $K withdraw at_374dc0-1                           # and back
@@ -228,6 +228,8 @@ $K share at_374dc0-1 100                          # and again
 # Goes on judging what is given out, on fresh calls, and takes it back at the first that differs:
 sudo systemd-run --unit kinship-watch --collect --property=Restart=on-failure --property=SuccessExitStatus=130 $K watch --every 10m
 ```
+
+Each copy of a file has an improvement of its own, with its own number, and Ubuntu has git twice: `$K status` lists them. In a family of a few machines the first step is the smallest share that reaches one of them, so it may say 55 where a large family has 5.
 
 The checks: `demo/family-check.sh` (every way to come to an improvement), `demo/load.sh 10` (ten minutes of giving and taking), `demo/measure_work.py OUT agent` (whole jobs), `demo/rollouts.py` (rollouts a minute).
 

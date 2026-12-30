@@ -59,6 +59,7 @@ table() {
     done
 }
 
+echo "Getting ready, about a minute: every family begins without improvements, $AWAKE of the agents' machines are awake, all others sleep."
 others=()
 for name in data rl; do
     if [ -f "$HOME/family-$name.json" ]; then others+=("$name"); fi
@@ -115,6 +116,7 @@ remove "$born"
 born=""
 
 part "6. One version for every copy of git: Ubuntu has two, and other families have theirs. Each after live calls of its own"
+echo "(all but one of the agents' machines sleep meanwhile, for the memory of this small server)"
 sleep_now "${running[@]:1}"
 for name in "${others[@]}"; do in_family "$name" only 1; done
 code=0
@@ -123,13 +125,13 @@ show spread "$id" --minutes 0 --calls 100 || code=$?
 if [ -f "$HOME/family-rl.json" ]; then
     KINSHIP_FAMILY=rl "$K" status --json | jq -e '[.[] | select(.share == 100)] | length > 0' > /dev/null || fail "the rl family did not get it"
     echo
-    echo "RL rollouts live for a second or two, and are born with it:"
-    KINSHIP_FAMILY=rl "$DEMO/rollouts.py" 30 3
+    echo "RL rollouts live for a few seconds, and are born with it. In half a minute, and all with the right reward:"
+    KINSHIP_FAMILY=rl "$DEMO/rollouts.py" 30 3 | jq -r '"  \(.rollouts) rollouts. A machine is made in \(.made_s) s, its task takes \(.task_s) s, wrong ones: \(.wrong)"'
 fi
 for name in "${others[@]}"; do in_family "$name" only 0; done
 only "$AWAKE"
 
-part "7. One command takes it back, one gives it again. What it gains: the same tasks with it, without it, and with it"
+part "7. One command takes a version back, one gives it again. What it gains: the same tasks with it, without it, and with it"
 mapfile -t both < <("$K" status --json | jq -r '.[] | select(.share > 0) | .id')
 with="$(same_tasks "${running[0]}")"
 for one in "${both[@]}"; do show withdraw "$one" | head -1; done
