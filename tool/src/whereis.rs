@@ -11,6 +11,7 @@ use kinship_plan::record::{Function as RecFunction, Record};
 use serde::Serialize;
 use virtax_host_module::{Control, NoSuchLayer};
 
+use crate::apply;
 use crate::atlas;
 use crate::capture::is_door;
 use crate::cycle;
@@ -87,7 +88,7 @@ fn newest_open<'a>(of_parent: &[&'a Record], card: &Card) -> Option<&'a str> {
 
 /// Where the function of `card` is in the family's memory, and what a new version of it is built over: everything but
 /// the door of the one it `replaces`, which is the one given out there now when not said. Looks at `machine`, or at the family's machines until one has no copy of its own.
-/// Only reads.
+/// Only reads machines, and makes code layers again that a restart lost.
 pub async fn find(
     control: &Control,
     card: &Card,
@@ -218,6 +219,7 @@ async fn look_in(
     };
     let mut code = whole;
     let numbers: Vec<u64> = pages.values().copied().collect();
+    apply::make_lost_code(control, &of_parent, &family)?;
     let seen = layers::view(control, region.size, &family, &numbers)?;
     for ((start, page), seen) in pages.iter().map(|(of_code, page)| (of_code * 4096, *page)).zip(&seen) {
         let own = host::page(control, &region.name, page)?;

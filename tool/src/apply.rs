@@ -322,6 +322,21 @@ fn restore(control: &Control, records: &mut [Record], id: &str, opens: bool) -> 
     Ok(changed)
 }
 
+/// Makes the code layers in `chain` again that this server's module does not have. A withdrawn one stays in every chain
+/// that is made later, but after a restart no machine that is awake may have it.
+pub fn make_lost_code(control: &Control, of_parent: &[&Record], chain: &[String]) -> anyhow::Result<()> {
+    for (at, layer) in chain.iter().enumerate() {
+        let Some(record) = of_parent.iter().find(|one| one.layers[0] == *layer) else { continue };
+        if control.holds(&layers::layer_name(layer)?)?.is_ok() {
+            continue;
+        }
+        let edits: Vec<_> = record.stones.iter().chain(&record.edits).filter(|edit| edit.layer == *layer).collect();
+        layers::build(control, record.size, &chain[..at], layer, &edits).with_context(|| format!("making {layer}"))?;
+        eprintln!("{layer} was nowhere on this server, and is made again from its record");
+    }
+    Ok(())
+}
+
 /// Makes what is lost of `id`, which is given out, again. Without it the machines go on without the improvement.
 pub fn mend_layers(control: &Control, id: &str) -> anyhow::Result<()> {
     let _lock = Lock::acquire(Duration::from_secs(60))?;
