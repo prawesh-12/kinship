@@ -59,6 +59,7 @@ table() {
     done
 }
 
+enough_room
 echo "Getting ready, about a minute: every family begins without improvements, $AWAKE of the agents' machines are awake, all others sleep."
 others=()
 for name in data rl; do

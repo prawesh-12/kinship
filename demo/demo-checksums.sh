@@ -14,6 +14,8 @@ set -euo pipefail
 # shellcheck source=lib.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
+enough_room
+
 AUTO=0 MODEL=0
 for word in "$@"; do
     case "$word" in

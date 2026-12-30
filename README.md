@@ -177,6 +177,7 @@ This picture is that same checksum loop. It shows the delivery, and not what a r
 - Copies of a function that a compiler put into other functions stay as they are.
 - A twin has one processor. Mistakes that need two processors at the same data are not seen.
 - A withdrawal takes well under a second with a few machines. In our load tests the worst was 9 s, on a laptop whose disk was nearly full.
+- When virtax's pool is full, every write of every machine waits, and so does a rollout that has begun. It happened to us with four families in a pool of 64 GB: each machine that sleeps keeps up to a few layers of its memory there. The demos now check for room first.
 - Records are files on one server. In a cluster `demo/share-records.sh` copies them to the others, and must run after each change. A machine that moves to a server without the records keeps what it has, and no withdrawal reaches it there.
 
 The tool only reads family machines. It changes them through records that the worker carries out, and through `Mend`, for a machine with its own copy of the page, which compares every old byte first. `demo/check-rule-10.sh` checks this in the source.

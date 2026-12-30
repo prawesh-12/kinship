@@ -16,6 +16,14 @@ fail() {
     exit 1
 }
 
+# virtax keeps a quarter of its pool for new machines. When the rest is full, every write of every machine waits, without
+# an end and without a word. A demo writes less than 4 GiB.
+enough_room() {
+    local free
+    free="$(vx cluster pool --json | jq '(([.volumes[] | .size - .used] | add) - .reserve) / 1073741824 | floor')"
+    [ "$free" -ge 4 ] || fail "virtax's pool has ${free} GiB left for machines, and 4 are needed: remove a family you do not use, with vx machine remove"
+}
+
 phase() { vx machine get "$1" --json | jq -r '[.. | .phase? // empty][0]'; }
 
 # virtax refuses while it still counts the memory of a machine that has just gone to sleep.

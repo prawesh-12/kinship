@@ -10,6 +10,8 @@ set -euo pipefail
 # shellcheck source=lib.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
+enough_room
+
 MINUTES="${1:-1}"
 shift || true
 ids=("$@")
