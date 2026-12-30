@@ -10,6 +10,7 @@
 #
 # Optional env vars:
 #   MEMORY  RAM per machine (default: 512M, and 768M for a work)
+#   AWAKE   How many forks of a work are left awake (default: 2)
 #   ON      The worker to make its machines on, where a cluster has several
 #   NAME    A name of its own for the family, so that there can be two of one work
 
@@ -116,3 +117,7 @@ printf '%s\n' "${forks[@]}" | jq -R . | jq -s \
     > "$OUTPUT_FILE"
 
 KINSHIP_FAMILY="$NAME" "${SCRIPT_DIR}/progress.sh"
+if [ -n "$WORK" ] && [ "$FORK_COUNT" -gt "${AWAKE:-2}" ]; then
+    echo "All but ${AWAKE:-2} of them sleep now: together they need more memory than a small server has."
+    (KINSHIP_FAMILY="$NAME"; . "${SCRIPT_DIR}/lib.sh"; only "${AWAKE:-2}")
+fi
