@@ -245,13 +245,21 @@ def stop():
 
 
 def observer():
+    """What five machines do with `top` running and without, by turns."""
     lib("only 5")
-    without = rates(FORKS[:5])
-    sampling = subprocess.Popen([DEMO / "vm/k", "top", "--seconds", "20"], stdout=subprocess.DEVNULL)
-    time.sleep(1)
-    with_it = rates(FORKS[:5])
-    sampling.wait()
-    return {"without": without, "with": with_it}
+    without, with_it, same = [], [], []
+    for _ in range(5):
+        before = rates(FORKS[:5])
+        sampling = subprocess.Popen([DEMO / "vm/k", "top", "--seconds", "20"], stdout=subprocess.DEVNULL)
+        time.sleep(1)
+        with_it.append(rates(FORKS[:5]))
+        sampling.wait()
+        after = rates(FORKS[:5])
+        without += [before, after]
+        same.append(after["unpack"] / before["unpack"])
+    middle_of = lambda turns: {key: round(statistics.median(turn[key] for turn in turns)) for key in turns[0]}
+    return {"without": middle_of(without), "with": middle_of(with_it),
+            "same_against_same_percent": round(statistics.median(abs(one - 1) for one in same) * 100, 1)}
 
 
 def tries():
