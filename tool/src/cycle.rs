@@ -121,7 +121,7 @@ pub async fn cycle(
     }
     if !given.is_empty() {
         // Reports the result for each improvement, and withdraws one that differs.
-        let code = watch::once(control, &given, plan.calls, json).await?;
+        let code = watch::once(control, &given, plan.calls, None, json).await?;
         ensure!(code == output::EXIT_OK, "judging the new improvements again ended with exit code {code}");
     }
     let watched = Command::new("systemctl").args(["is-active", "--quiet", "kinship-watch"]).status();

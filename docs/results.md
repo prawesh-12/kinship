@@ -6,7 +6,7 @@ I measured everything on 30 December 2026 in a VM with 6 processors, on a laptop
 
 `demo/measure_work.py` measures whole tasks, including all processes that they start. The same VMs run the same tasks four times in each round: with the improvements, twice without them, and with them again. The table shows CPU time over eight rounds, with two VMs at a time. For RL, there are 60 short rounds.
 
-I did not change the workloads after I saw the results. The raw data is in [work.json](../demo/results/work.json).
+I did not change the workloads after I saw the results. The summary of each task is in [work.json](../demo/results/work.json). The times of the single rounds of that run are not in the repository. Newer versions of `demo/measure_work.py` save them next to the summary, in `rounds-agent.jsonl`, `rounds-data.jsonl`, and `rounds-rl.jsonl`.
 
 | Task | Before | After | More work, median | Worst round | Best round | Original against itself |
 |---|---|---|---|---|---|---|

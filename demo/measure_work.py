@@ -11,6 +11,10 @@ measurements differ. All results are CPU time, not wall-clock time.
 
 For rl, a turn is the same six rollouts every time, each in a new machine. A single rollout varies by more than the
 gain, so there are many rounds, and the result is a confidence interval.
+
+The summary goes to OUT/work.json. Every single time in seconds goes to OUT/rounds-agent.jsonl, rounds-data.jsonl, or
+rounds-rl.jsonl, one line per round. For agent and data, each list has one value per machine. For rl, it has one entry
+per rollout.
 """
 
 import concurrent.futures
@@ -42,8 +46,12 @@ def kinship(*words):
     return json.loads(run(DEMO / "vm/k", "--json", *words) or "null")
 
 
-def keep(out, work, found):
+def keep(out, work, found, turns):
     out.mkdir(parents=True, exist_ok=True)
+    rounds = out / f"rounds-{work}.jsonl"
+    rounds.write_text("".join(json.dumps({"round": number, **turn}) + "\n" for number, turn in enumerate(turns, 1)))
+    found["measured_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    found["rounds_file"] = rounds.name
     kept = out / "work.json"
     results = json.loads(kept.read_text()) if kept.exists() else {}
     results[work] = found
@@ -69,7 +77,7 @@ def many_rollouts(give, rounds):
             try:
                 for name, share in (("with", 100), ("without", 0), ("without again", 0), ("with again", 100)):
                     give(share)
-                    turn[name] = [(task, processor) for _, task, _, processor in these(range(6), ROLLOUTS_AT_ONCE)]
+                    turn[name] = [{"clock_s": task, "processor_s": processor} for _, task, _, processor in these(range(6), ROLLOUTS_AT_ONCE)]
             except NoAnswer as why:
                 # Discard the whole round, even if its other turns succeeded.
                 left_out += 1
@@ -78,11 +86,11 @@ def many_rollouts(give, rounds):
                     raise
                 continue
             turns.append(turn)
-            print(f"round {len(turns)}: { {name: round(sum(one[1] for one in each), 2) for name, each in turn.items()} }", flush=True)
+            print(f"round {len(turns)}: { {name: round(sum(one['processor_s'] for one in each), 2) for name, each in turn.items()} }", flush=True)
     finally:
         give(100)
     found = {"rounds": rounds, "rounds_left_out": left_out, "rollouts": rounds * 24, "machines": ROLLOUTS_AT_ONCE, "kinds": {}}
-    for kind, at in (("one rollout", 1), ("one rollout, by the clock", 0)):
+    for kind, at in (("one rollout", "processor_s"), ("one rollout, by the clock", "clock_s")):
         def total(turn, *names):
             return sum(one[at] for name in names for one in turn[name])
         gain, low, high = in_range([total(turn, "without", "without again") / total(turn, "with", "with again") for turn in turns])
@@ -93,7 +101,7 @@ def many_rollouts(give, rounds):
             "faster_percent": gain, "low_percent": low, "high_percent": high,
             "same_against_same_percent": same, "same_low_percent": same_low, "same_high_percent": same_high,
         }
-    return found
+    return found, turns
 
 
 def main():
@@ -134,9 +142,9 @@ def main():
         time.sleep(0.5)
 
     if work == "rl":
-        found = many_rollouts(give, rounds)
+        found, turns = many_rollouts(give, rounds)
         found["improvements"] = [{"id": one["id"], "author": one["author"]} for one in ours]
-        keep(out, work, found)
+        keep(out, work, found, turns)
         return
 
     def job():
@@ -178,7 +186,7 @@ def main():
             "faster_percent": round((statistics.median(gain) - 1) * 100, 1), "worst_percent": round((min(gain) - 1) * 100, 1),
             "best_percent": round((max(gain) - 1) * 100, 1), "same_against_same_percent": round(statistics.median(noise) * 100, 1),
         }
-    keep(out, work, found)
+    keep(out, work, found, turns)
 
 
 if __name__ == "__main__":

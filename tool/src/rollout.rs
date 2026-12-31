@@ -1,5 +1,6 @@
 //! `kinship rollout`: gives a version to more and more machines (5, 25, then 100% by default), and checks machine
-//! health and judges new calls at every step.
+//! health and judges new calls at every step. No step reaches every running machine before [`BEFORE_ALL`] calls were
+//! equal. `spread` and `cycle` use this too, but `apply` and `share` do what a person asks and do not count calls.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -18,10 +19,12 @@ use crate::scout;
 use crate::status;
 use crate::whereis;
 
-/// The number of judged calls a version needs before every machine gets it, including those of its first verdict. This
-/// catches a version that is wrong in 1 of 330 calls with 95% certainty. `wrong-final` is wrong in 1 of 190 calls. 300
-/// calls miss it once in 5 times, and 1,000 calls once in 200 times.
+/// The number of equal live calls a version needs before a rollout gives it to every running machine, including those
+/// of its first verdict. This catches a version that is wrong in 1 of 330 calls with 95% certainty. `wrong-final` is
+/// wrong in 1 of 200 calls. 300 calls miss it about once in 5 times, and 1,000 calls once in 150 times.
 const BEFORE_ALL: usize = 1000;
+/// How many verdicts to ask for, at most, to reach [`BEFORE_ALL`].
+const TRIES: usize = 3;
 
 pub struct Plan<'a> {
     pub steps: &'a [u8],
@@ -47,7 +50,7 @@ pub async fn rollout(control: &Control, card: &Card, dir: &Path, plan: &Plan<'_>
         if let Err(why) = found.gain() {
             bail!("this version is not worth rolling out: {why}");
         }
-        judged = found.judged;
+        judged = found.same;
     }
     let author = std::fs::read_to_string(dir.join("author.txt")).unwrap_or_else(|_| "unknown".into());
     let verdict = (!plan.unjudged).then_some(verdict.as_path());
@@ -76,6 +79,30 @@ fn reached(records: &[Record], record: &Record, relatives: &[String], share: u8)
     relatives.iter().filter(|machine| status::should_have(records, &tried, machine)).count()
 }
 
+/// Whether no running machine that may have it is left without it at this share. In a small family, that can happen far
+/// below 100%. At 100%, sleeping and future machines get it too.
+fn reaches_all(records: &[Record], record: &Record, relatives: &[String], share: u8) -> bool {
+    share >= 100 || reached(records, record, relatives, share) == reached(records, record, relatives, 100)
+}
+
+/// Judges more calls with `judge` until [`BEFORE_ALL`] are equal, and returns their number. `judge` gets the number of
+/// calls to judge and returns how many were equal. That can be fewer, because a verdict accepts a few calls that could
+/// not be judged, and a scout can run out of calls.
+async fn enough(mut judged: usize, mut judge: impl AsyncFnMut(usize) -> anyhow::Result<usize>) -> anyhow::Result<usize> {
+    for _ in 0..TRIES {
+        if judged >= BEFORE_ALL {
+            break;
+        }
+        // With no more than the minimum, a single call that cannot be judged would fail the verdict.
+        judged += judge((BEFORE_ALL - judged).max(2 * capture::LEAST_CALLS)).await?;
+    }
+    if judged < BEFORE_ALL {
+        let told = format!("only {judged} equal calls after {TRIES} more verdicts, but every machine gets it only after {BEFORE_ALL}");
+        return Err(CannotJudge(told).into());
+    }
+    Ok(judged)
+}
+
 /// The smallest share, starting at `least`, that reaches at least one running machine.
 fn reaching(records: &[Record], record: &Record, relatives: &[String], least: u8) -> u8 {
     (least..100).find(|share| reached(records, record, relatives, *share) > 0).unwrap_or(100)
@@ -97,18 +124,25 @@ async fn steps(control: &Control, card: &Card, id: &str, plan: &Plan<'_>, mut ju
             continue;
         }
         had = now;
-        if used == 100 && judged < BEFORE_ALL {
-            eprintln!("{id}: {judged} calls judged so far. {BEFORE_ALL} are needed before every machine gets it");
-            let (verdict, from) = judge_again(control, card, &records, record, (BEFORE_ALL - judged).max(capture::LEAST_CALLS), last.as_deref()).await?;
-            last = from;
-            judged += passed(id, had_share, &verdict)?;
-        }
         let mut before = Before::new(&record.parent)?;
+        // Ask again which machines run, because one may have gone to sleep since.
+        if judged < BEFORE_ALL && reaches_all(&records, record, &scout::relatives(&record.parent)?, used) {
+            eprintln!("{id}: {judged} calls judged so far. {BEFORE_ALL} are needed before every machine gets it");
+            judged = enough(judged, async |calls| {
+                let (verdict, from) = judge_again(control, card, &records, record, calls, last.as_deref()).await?;
+                last = from;
+                passed(id, had_share, &verdict)
+            })
+            .await?;
+            before = Before::new(&record.parent)?;
+        }
 
-        let (has_it, running, seconds) = apply::set_share(control, id, used).await?;
+        let (found, seconds) = apply::set_share(control, id, used).await?;
+        let (has_it, running) = (found.counts.has_it, found.running);
         apply::log(id, "rollout", "share", json!({ "share": step, "used": used }))?;
         eprintln!("{id}: at {used}%, {has_it} of {running} running machines have it, after {seconds:.1} s");
         ensure!(has_it > 0, "no machine has it, although the share is {used}%. To see why, run: kinship status {id}");
+        ensure!(found.counts.has_other == 0, "{} running machines have a newer version of the function, which hides {id}", found.counts.has_other);
 
         let records = apply::load_all_records()?;
         let record = records.iter().find(|one| one.id == id).context("the record of this improvement was removed")?;
@@ -131,7 +165,7 @@ async fn steps(control: &Control, card: &Card, id: &str, plan: &Plan<'_>, mut ju
     Ok(())
 }
 
-/// Saves and logs the verdict at `share`. Returns the number of judged calls, or the reason to stop the rollout.
+/// Saves and logs the verdict at `share`. Returns the number of equal calls, or the reason to stop the rollout.
 fn passed(id: &str, share: u8, verdict: &Verdict) -> anyhow::Result<usize> {
     let file = apply::improvement_dir(id).join(format!("verdict-{share}.json"));
     std::fs::write(&file, serde_json::to_vec_pretty(verdict)?)?;
@@ -144,7 +178,7 @@ fn passed(id: &str, share: u8, verdict: &Verdict) -> anyhow::Result<usize> {
         let told = format!("at {share}%: only {} of {} calls could be judged", verdict.judged, verdict.calls);
         return Err(CannotJudge(told).into());
     }
-    Ok(verdict.judged)
+    Ok(verdict.same)
 }
 
 /// Judges the rolled-out version on new calls. The scout is forked from a family machine other than `not`, which is
@@ -162,4 +196,105 @@ async fn judge_again(
     let shipped = [Candidate::shipped(record, &place)];
     let verdicts = capture::judge(control, card, &place, records, &scout, &shipped, calls, skip).await?;
     Ok((verdicts.into_iter().next().context("no verdict")?, from))
+}
+
+#[cfg(test)]
+mod tests {
+    use kinship_plan::record::Function;
+
+    use super::*;
+
+    fn record(id: &str) -> Record {
+        Record {
+            id: id.into(),
+            function: Function { file: "/usr/lib/libz.so.1".into(), name: "adler32_z".into(), build_id: "ab12".into() },
+            parent: "base".into(),
+            size: 1 << 30,
+            layers: vec!["code".into(), "door".into()],
+            share: 0,
+            order: 1,
+            rests_on: vec![],
+            replaces: None,
+            edits: vec![],
+            stones: vec![],
+            needs: vec![],
+            author: String::new(),
+        }
+    }
+
+    fn machines(ids: &[u8]) -> Vec<String> {
+        ids.iter().map(|id| format!("mch_{id}")).collect()
+    }
+
+    #[test]
+    fn the_first_step_of_a_family_of_one_reaches_everyone_and_that_of_two_is_a_canary() {
+        let record = record("adler-1");
+        let records = [record.clone()];
+        let one = machines(&[0]);
+        let share = reaching(&records, &record, &one, 5);
+        assert!(share < 100, "the old check looked only for 100%");
+        assert!(reaches_all(&records, &record, &one, share));
+
+        let two = machines(&[0, 1]);
+        let share = reaching(&records, &record, &two, 5);
+        assert_eq!(reached(&records, &record, &two, share), 1);
+        assert!(!reaches_all(&records, &record, &two, share));
+        // The second machine is in at 65%, long before the last step.
+        assert!(!reaches_all(&records, &record, &two, 64));
+        assert!(reaches_all(&records, &record, &two, 65));
+    }
+
+    #[test]
+    fn a_large_family_has_canaries_at_5_and_25_and_sleeping_machines_count_at_100() {
+        let record = record("adler-1");
+        let records = [record.clone()];
+        let many: Vec<String> = (0..200).map(|id| format!("mch_{id}")).collect();
+        for share in [5, 25] {
+            assert!(reached(&records, &record, &many, share) > 0);
+            assert!(!reaches_all(&records, &record, &many, share));
+        }
+        assert!(reaches_all(&records, &record, &many, 100));
+        assert!(reaches_all(&records, &record, &[], 100));
+    }
+
+    #[test]
+    fn only_machines_that_may_have_it_count_as_all() {
+        // Of the two machines, only mch_1 has the improvement below at 21%.
+        let lower = Record { share: 21, ..record("adler-1") };
+        let higher = Record { order: 2, rests_on: vec!["adler-1".into()], ..record("crc-1") };
+        let records = [lower, higher.clone()];
+        let two = machines(&[0, 1]);
+        assert_eq!(reached(&records, &higher, &two, 100), 1);
+        assert!(!reaches_all(&records, &higher, &two, 62));
+        assert!(reaches_all(&records, &higher, &two, 63));
+
+        let impossible = Record { needs: vec!["no_such_feature".into()], ..record("adler-1") };
+        assert!(reaches_all(std::slice::from_ref(&impossible), &impossible, &two, 5));
+    }
+
+    #[tokio::test]
+    async fn calls_count_only_when_they_were_equal_and_the_tries_are_limited() {
+        // The first verdict accepts 98% of the calls that were asked for, so it takes a second one.
+        let mut asked = Vec::new();
+        let judged = enough(100, async |calls| {
+            asked.push(calls);
+            Ok(calls * 98 / 100)
+        });
+        assert_eq!(judged.await.unwrap(), 100 + 882 + 196);
+        assert_eq!(asked, [900, 200]);
+
+        let mut tries = 0;
+        let judged = enough(100, async |_| {
+            tries += 1;
+            Ok(100)
+        });
+        let why = judged.await.unwrap_err();
+        assert!(why.is::<CannotJudge>(), "{why}");
+        assert_eq!(tries, TRIES);
+
+        let judged = enough(BEFORE_ALL, async |_| anyhow::bail!("nothing is left to judge"));
+        assert_eq!(judged.await.unwrap(), BEFORE_ALL);
+        let judged = enough(999, async |_| anyhow::bail!("a call differs"));
+        assert_eq!(judged.await.unwrap_err().to_string(), "a call differs");
+    }
 }

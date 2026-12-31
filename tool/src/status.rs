@@ -9,12 +9,15 @@ use virtax_host_module::Control;
 use virtax_vmm::{MendRequest, mend_request};
 
 use crate::capture::is_door;
+use crate::scout::ScoutInfo;
 use crate::{host, layers, vx};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MachineState {
     pub id: String,
     pub state: String,
+    /// Whether the machine should have the improvement ([`should_have`]).
+    pub wanted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -42,6 +45,20 @@ pub struct RecordStatus {
     pub running: usize,
     pub adds_up: bool,
     pub watch_calls: u64,
+}
+
+impl RecordStatus {
+    /// The running machines that do not match the record yet, except `scouts`. A breakpoint in a scout changes the same
+    /// page. A machine with a newer version of the same function does match, because that version hides this one on
+    /// purpose.
+    pub fn left_out(&self, scouts: &[ScoutInfo]) -> Vec<&MachineState> {
+        let left_out = |one: &&MachineState| match one.state.as_str() {
+            "has_it" | "not_chosen" | "has_other" => false,
+            "not_known" | "not_read" => one.wanted,
+            _ => true,
+        };
+        self.machines.iter().filter(left_out).filter(|one| scouts.iter().all(|scout| scout.id != one.id)).collect()
+    }
 }
 
 /// The number of sleeping machines of all families. Virtax does not report which layers a sleeping machine has.
@@ -174,8 +191,12 @@ pub fn inspect(control: &Control, records: &[Record], only: Option<&str>) -> any
             if !region.under.contains(&rec.parent) {
                 continue;
             }
-            // A machine that stops during the check has no memory to read.
-            let Ok(mut state) = state(control, records, rec, id, region) else { continue };
+            let wanted = should_have(records, rec, id);
+            // A machine that stops during the check has no memory to read. It is in no count.
+            let Ok(mut state) = state(control, records, rec, id, region) else {
+                states.push(MachineState { id: id.clone(), state: "not_read".into(), wanted });
+                continue;
+            };
             // The bytes are read one after another. If a door opens in between, half of it is missing.
             if state == "not_known" {
                 std::thread::sleep(std::time::Duration::from_millis(50));
@@ -190,7 +211,7 @@ pub fn inspect(control: &Control, records: &[Record], only: Option<&str>) -> any
                 "has_other" => counts.has_other += 1,
                 _ => counts.not_known += 1,
             }
-            states.push(MachineState { id: id.clone(), state: state.to_string() });
+            states.push(MachineState { id: id.clone(), state: state.to_string(), wanted });
         }
         let running = machines.values().filter(|region| region.under.contains(&rec.parent)).count();
 
@@ -299,4 +320,43 @@ pub async fn fix(control: &Control, records: &[Record], id: &str) -> anyhow::Res
         results.push((machine.id.clone(), answer.into_inner().done));
     }
     Ok(results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(machines: &[(&str, bool)]) -> RecordStatus {
+        let machine = |(at, (state, wanted)): (usize, &(&str, bool))| MachineState {
+            id: format!("mch_{at}"),
+            state: state.to_string(),
+            wanted: *wanted,
+        };
+        RecordStatus {
+            id: "adler-1".into(),
+            share: 50,
+            parent: "base".into(),
+            author: String::new(),
+            replaces: None,
+            rests_on: vec![],
+            machines: machines.iter().enumerate().map(machine).collect(),
+            counts: StatusCounts::default(),
+            running: machines.len(),
+            adds_up: true,
+            watch_calls: 0,
+        }
+    }
+
+    #[test]
+    fn a_delivery_is_complete_only_if_every_machine_matches_the_record() {
+        assert!(found(&[("has_it", true), ("not_chosen", false), ("has_other", true)]).left_out(&[]).is_empty());
+        // Nobody asked for the improvement in these machines, so they cannot miss it.
+        assert!(found(&[("not_known", false), ("not_read", false)]).left_out(&[]).is_empty());
+        for (state, wanted) in [("waiting", true), ("own_copy", true), ("not_known", true), ("not_read", true), ("going_out", false)] {
+            let found = found(&[("has_it", true), (state, wanted)]);
+            assert_eq!(found.left_out(&[]).iter().map(|one| one.id.as_str()).collect::<Vec<_>>(), ["mch_1"], "{state}");
+            let scout = ScoutInfo { id: "mch_1".into(), name: String::new(), phase: String::new() };
+            assert!(found.left_out(&[scout]).is_empty(), "{state}");
+        }
+    }
 }

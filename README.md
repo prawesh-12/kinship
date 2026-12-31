@@ -3,7 +3,7 @@
 **Kinship is a command-line tool for servers that run [virtax](https://github.com/boxd-sh/virtax) microVMs. It speeds up a slow library function in every running copy of a VM at once, without a restart.**
 
 <p align="center">
-  <a href="https://youtu.be/7vN_sIggoK4"><img src="assets/demo-video.jpg" alt="Watch the demo video on YouTube" width="800"></a>
+  <a href="https://youtu.be/rcKgHHp79dA"><img src="assets/demo-video.jpg" alt="Watch the demo video on YouTube" width="800"></a>
 </p>
 
 ---
@@ -43,7 +43,7 @@
 
 AI platforms often start thousands of sandboxes as copies of one VM. They all run the same git, the same zlib, and the same Python. If one function in those files is slow, every sandbox pays for it. Kinship finds that function, gets a faster version of it from an AI model, tests the version on real calls, and puts it into all the running VMs through the memory they share. One command takes it back.
 
-**In my tests, VMs that imitate a coding agent got 17.9% more work done in the same CPU time.** By calculation, a cluster of 1,000 servers that are busy with such work would need about 150 fewer. About 94% of the saving comes from the two tasks that clone a git repository, so an agent that rarely clones gains less. [Why this matters for AI clusters](#why-this-matters-for-ai-clusters) shows the calculation and its assumptions.
+**In my tests, VMs that imitate a coding agent got 17.9% more work done in the same CPU time.** By calculation, a cluster of 1,000 servers that are fully busy with such work, and limited by their CPUs, would need about 150 fewer. About 94% of the saving comes from the two tasks that clone a git repository, so an agent that rarely clones gains less. [Why this matters for AI clusters](#why-this-matters-for-ai-clusters) shows the calculation and its assumptions.
 
 ![How much more work agents, data preparation and RL rollouts get done](demo/results/whole-jobs.svg)
 
@@ -139,7 +139,9 @@ The table takes a cluster of 1,000 servers that are fully busy with such work:
 | RL rollouts | 8.7% | 8.0% | about 80 |
 | Data preparation | 3.3% | 3.2% | about 30 |
 
-The gains are measured on a laptop, with scripts that imitate each kind of work. **The last two columns are calculated, not measured.** They assume that the CPU is the limit and that servers gain as much as my laptop does. The largest setups that I tested are 10 running VMs in one family, and a cluster of two servers.
+The gains are measured on a laptop, with scripts that imitate each kind of work. **The last two columns are calculated, not measured.** VMs that do 17.9% more work in the same CPU time need 1 / 1.179 of the CPU time for the same work, and that is 15.2% less. The calculation assumes three things: the CPU is the limit, the servers do nothing else, and they gain as much as my laptop does.
+
+The gain also depends on the work. In single rounds, the agents gained between 8.3% and 24.8%, which would be about 80 to 200 servers. Agents that rarely clone a repository gain less than that. The largest setups that I tested are 10 running VMs in one family, and a cluster of two servers.
 
 The gain is easiest to reach when many VMs share few images. With many images, `kinship spread` can reuse a version wherever the library is the same build, and it checks the version again for each family.
 
@@ -191,7 +193,7 @@ try 30
   ACCEPTED
 ```
 
-**4. Roll it out.** `kinship rollout` gives the version to 5%, then 25%, then 100% of the VMs. After each step, it checks their health and compares the old and the new code on new calls. If anything goes wrong, it withdraws the version by itself. Only two of the five VMs are awake here, so the first step already reaches one of them (output shortened):
+**4. Roll it out.** `kinship rollout` gives the version to 5%, then 25%, then 100% of the VMs. After each step, it checks their health and compares the old and the new code on new calls. Before a step reaches all running VMs, 1,000 live calls must have been equal. If a check fails, or if a VM that was chosen does not get the version, `rollout` withdraws it by itself. Only two of the five VMs are awake here, so the first step already reaches one of them (output shortened):
 
 ```console
 $ kinship rollout functions/git/at_374dc0/card.json /var/lib/kinship/tries/at_374dc0/30
@@ -216,11 +218,11 @@ at_374dc0-1: at 100%, 2 of 2 running machines have it, after 0.1 s
 | `propose` | Asks a command, such as an AI model, for faster versions until one passes every check |
 | `rollout` | Gives an accepted version to 5, 25, then 100% of the VMs, with checks at every step |
 | `spread` | Offers an improvement to other copies of the file, and to other families with the same library |
-| `watch` | Keeps judging active improvements, and withdraws one at the first difference |
+| `watch` | Keeps judging active improvements, and withdraws one at the first difference. With `--withdraw-after N`, also after N rounds in a row that could not judge it |
 | `cycle` | Runs the loop for functions that have a card: `top`, `propose`, `rollout`, and one more check. With `--spread`, it also offers the result to other families |
 | `status` | Shows which VMs have which improvement, read from their memory |
-| `share`, `withdraw` | Change how many VMs have an improvement, or take it back |
-| `apply`, `gate`, `judge`, `capture` | The single steps behind `propose` and `rollout` |
+| `share`, `withdraw` | Change by hand how many VMs have an improvement, or take it back |
+| `apply`, `gate`, `judge`, `capture` | The single steps behind `propose` and `rollout`, by hand |
 | `where`, `machines`, `scouts`, `survey` | Inspect functions, VMs, temporary forks, and libraries |
 
 `kinship COMMAND --help` explains every option.
@@ -254,8 +256,9 @@ The `kinship` command decides, and virtax makes the change:
 Kinship assumes that every new version is wrong until live calls show otherwise.
 
 - **Every version passes a static check first.** It may not make system calls, call any function except the original, or keep data between calls.
-- **Every version is compared with the original on live calls.** The result, the registers that a function must preserve, and every byte of memory that the program can see must be equal. All VMs get a version only after 1,000 equal calls.
-- **Judging continues after the rollout.** `kinship watch` withdraws an improvement at the first difference. I rolled out a wrong version on purpose, and `watch` removed it in its first round.
+- **Every version is compared with the original on live calls.** The result, the registers that a function must preserve, and every byte of memory that the program can see must be equal.
+- **All running VMs get a version only after 1,000 equal calls.** `rollout`, `spread`, and `cycle` check this before each step, for the VMs of the family on this server. In a family with only one running VM, that is before the first step. `apply` and `share` are for changes by hand, and do not check it.
+- **Judging continues after the rollout.** `kinship watch` withdraws an improvement at the first difference. I rolled out a wrong version on purpose, and `watch` removed it in its first round. If a round cannot judge an improvement, `watch` keeps it and warns you from the third such round in a row on. With `--withdraw-after`, it withdraws it instead.
 - **Some functions have their own test.** git's SHA-1 must also detect collision attacks, which never appear in normal calls. A version that lost this ability passed every live call, and its own test refused it.
 
 Live calls are evidence, not proof. My hardest wrong version fails on about 1 call in 200, and 1,000 calls would miss it about once in 150 times. [docs/testing.md](docs/testing.md) lists all tests, including the bugs they found.
@@ -328,7 +331,9 @@ sudo systemd-run --unit kinship-watch --collect --property=Restart=on-failure \
 	--property=SuccessExitStatus=130 $K watch --every 10m
 ```
 
-An improvement belongs to one copy of a file. After `spread`, `status` lists two for git, because Ubuntu has it at two paths. In a small family, the first rollout step uses the smallest percentage that reaches one VM. That is why the output can say 75% instead of 5%.
+To also withdraw an improvement that cannot be judged any more, add `--withdraw-after 6`. With `--every 10m`, that is after about an hour without a usable result. A family that is idle or asleep for so long loses the improvement too, so choose a number that is longer than its breaks.
+
+An improvement belongs to one copy of a file. After `spread`, `status` lists two for git, because Ubuntu has it at two paths. In a small family, the first rollout step uses the smallest percentage that reaches one VM. That is why the output can say 75% instead of 5%. If only one VM runs, that step already reaches the whole family, so the 1,000 calls come first.
 
 ---
 
@@ -339,7 +344,7 @@ An improvement belongs to one copy of a file. After `spread`, `status` lists two
 - It can replace functions that take and return integers and pointers. Functions with floating-point arguments or results are not supported.
 - New code must fit into the unused bytes at the end of the library's code. That is 1,920 bytes in Ubuntu's zlib and 2,943 bytes in its git.
 - At least a quarter of an agent's CPU time goes to the Python interpreter, spread over many functions. Kinship does not speed that up.
-- In a cluster, you must copy the improvement records to the other servers after each change. `demo/share-records.sh` does this.
+- Kinship works on one server. Its checks and its automatic withdrawals do not reach the other servers of a cluster. You must copy the improvement records after each change, and right after each withdrawal. `demo/share-records.sh` copies and compares them. [More than one server](docs/limits.md#more-than-one-server) lists the steps.
 
 [docs/limits.md](docs/limits.md) has the complete list.
 

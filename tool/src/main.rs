@@ -51,7 +51,10 @@ enum Command {
         scout: Option<String>,
     },
 
-    /// Put one compiled version into use. `rollout` does this step by step and is safer
+    /// Put one compiled version into use by hand. `rollout` does this step by step and is safer
+    ///
+    /// This does not wait for the 1,000 equal calls that `rollout` needs before every machine gets a version. Any
+    /// accepted verdict is enough, and 100 calls are enough for that.
     Apply {
         /// The function's card (card.json)
         card: PathBuf,
@@ -83,7 +86,9 @@ enum Command {
         fix: bool,
     },
 
-    /// Change the percentage of machines that have an improvement
+    /// Change the percentage of machines that have an improvement, by hand
+    ///
+    /// This judges no calls, even at 100%.
     Share {
         /// The improvement, such as at_374dc0-1
         id: String,
@@ -184,6 +189,9 @@ enum Command {
     },
 
     /// Give an accepted version to 5, 25, then 100% of the machines, with checks at every step
+    ///
+    /// Before a step reaches every running machine, 1,000 live calls must have been equal. With one running machine,
+    /// that is the first step.
     Rollout {
         /// The function's card (card.json)
         card: PathBuf,
@@ -225,6 +233,8 @@ enum Command {
     },
 
     /// Keep judging active improvements on new calls, and withdraw one at the first difference
+    ///
+    /// It judges and withdraws on this server only.
     Watch {
         /// Watch only these improvements. Defaults to all active ones
         ids: Vec<String>,
@@ -237,6 +247,14 @@ enum Command {
         /// Run one round and exit
         #[arg(long)]
         once: bool,
+        /// Also withdraw an improvement after N rounds in a row that could not judge it. Without this option, it stays
+        /// active, with a warning from the third such round on
+        ///
+        /// A round counts if too few calls could be judged, if no program called the function, or if no scout could be
+        /// created, for example because all machines sleep. So N rounds should take longer than a family is ever idle.
+        /// A round that judges enough calls starts the count again. The count is kept between runs, also with --once.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        withdraw_after: Option<u32>,
     },
 
     /// Run the whole loop: find the hottest function, propose, roll out, and check again
@@ -497,7 +515,8 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
         }
         Command::Share { id, share } => {
             let control = open_control()?;
-            let (has_it, running, secs) = kinship::apply::set_share(&control, &id, share).await?;
+            let (found, secs) = kinship::apply::set_share(&control, &id, share).await?;
+            let (has_it, running) = (found.counts.has_it, found.running);
             output::show(
                 json,
                 &serde_json::json!({ "id": id, "share": share, "has_it": has_it, "running": running, "seconds": secs }),
@@ -660,13 +679,14 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             every,
             calls,
             once,
+            withdraw_after,
         } => {
             let control = open_control()?;
             if once {
-                kinship::watch::once(&control, &ids, calls, json).await
+                kinship::watch::once(&control, &ids, calls, withdraw_after, json).await
             } else {
                 let interval = parse_duration(&every)?;
-                kinship::watch::forever(&control, &ids, calls, interval, json).await
+                kinship::watch::forever(&control, &ids, calls, interval, withdraw_after, json).await
             }
         }
         Command::Cycle {

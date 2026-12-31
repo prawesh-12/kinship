@@ -63,7 +63,7 @@ pub async fn spread(control: &Control, id: &str, plan: &Plan<'_>) -> anyhow::Res
                 Family { base: base.clone(), file, machines: ids.len(), id: None, not_judged: false, result: String::new() };
             match give(control, record, plan, machine, &base, &family.file).await {
                 Ok(Given::Now(new)) => {
-                    family.result = format!("{new} is at 100%");
+                    family.result = format!("{new} is at {}%", plan.steps.last().copied().unwrap_or(0));
                     family.id = Some(new);
                 }
                 Ok(Given::Before(old)) => {

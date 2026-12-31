@@ -157,5 +157,5 @@ One improvement goes through virtax in these steps:
 - The interface of the kernel module changed from version 2 to version 3, because it has two new operations. Install the module, the worker, and the VMM of the fork together. `demo/vm/swap.sh` does this, and it can restore the released files.
 - You must stop or hibernate all VMs of a server once, to replace the kernel module.
 - The worker of the fork needs the crate `kinship-plan` from this repository. Clone Kinship into the folder `kinship/` of the fork before you build it, as [Build and run](../README.md#build-and-run) describes.
-- The records are files on each server. Virtax's control plane does not know them. In a cluster, copy them with `demo/share-records.sh` after each change.
+- The records are files on each server. Virtax's control plane does not know them. In a cluster, copy them with `demo/share-records.sh` after each change. [More than one server](limits.md#more-than-one-server) lists the steps.
 - Stopping at a function works on x86-64 only.

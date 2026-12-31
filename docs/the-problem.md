@@ -53,7 +53,7 @@ An update for running VMs therefore needs three things. It must not stop the wor
 | Need | What Kinship does |
 |---|---|
 | Do not stop the work | Changes the memory of a running VM. The longest pauses that I measured were about 30 ms |
-| Test before anyone gets it | Compares the old and the new code on real calls, in a copy of a VM. All VMs get a version only after 1,000 equal calls |
+| Test before anyone gets it | Compares the old and the new code on real calls, in a copy of a VM. A rollout reaches all running VMs only after 1,000 equal calls |
 | Take it back | Starts with a few VMs, keeps testing, and withdraws a version at the first difference |
 
 ## Why virtax?

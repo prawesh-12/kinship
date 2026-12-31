@@ -19,7 +19,8 @@ use crate::layers;
 use crate::library::Card;
 use crate::lock::Lock;
 use crate::output;
-use crate::status;
+use crate::scout;
+use crate::status::{self, RecordStatus};
 use crate::whereis::{self, Place};
 
 #[derive(Debug, Clone, Serialize)]
@@ -74,20 +75,55 @@ pub fn load_all_records() -> anyhow::Result<Vec<Record>> {
     Ok(records)
 }
 
-/// Waits up to `timeout` until every running family machine matches the records. Returns how many machines have `id`,
-/// how many are running, and the seconds it took.
-pub fn wait_settled(control: &Control, id: &str, timeout: Duration) -> anyhow::Result<(usize, usize, f64)> {
+/// How often to repair the machines that a delivery left out. A repair fails if the machine's memory changes meanwhile.
+const REPAIRS: usize = 3;
+
+/// Waits up to `timeout` until the running machines are in a state that is `good`. Returns their last state, also after
+/// a timeout, so the caller must check it.
+fn wait_until(
+    control: &Control,
+    id: &str,
+    timeout: Duration,
+    good: impl Fn(&RecordStatus) -> bool,
+) -> anyhow::Result<RecordStatus> {
     let start = Instant::now();
     loop {
-        let records = load_all_records()?;
-        let found = status::inspect(control, &records, Some(id))?;
-        let found = found.first().with_context(|| format!("unknown improvement id: {id}"))?;
-        let settled = found.counts.waiting + found.counts.going_out == 0;
-        if settled || start.elapsed() >= timeout {
-            return Ok((found.counts.has_it, found.running, start.elapsed().as_secs_f64()));
+        let found = status::inspect(control, &load_all_records()?, Some(id))?;
+        let found = found.into_iter().next().with_context(|| format!("unknown improvement id: {id}"))?;
+        if good(&found) || start.elapsed() >= timeout {
+            return Ok(found);
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Waits until every running machine matches the record of `id`, and repairs machines whose own copy of a page hides
+/// it. Returns their state and the seconds it took. If a machine is left out, this is an error. The share stays as it
+/// is then, and the caller decides whether to withdraw.
+async fn deliver(control: &Control, id: &str) -> anyhow::Result<(RecordStatus, f64)> {
+    // `watch` can run at the same time. If the scouts cannot be listed, no machine is excused.
+    let mut scouts = scout::list().unwrap_or_default();
+    let start = Instant::now();
+    // Waiting does not help a machine with its own copy of the page.
+    let worker_is_done = |found: &RecordStatus| found.left_out(&scouts).iter().all(|one| one.state == "own_copy");
+    let mut found = wait_until(control, id, Duration::from_secs(60), worker_is_done)?;
+    for _ in 0..REPAIRS {
+        if found.left_out(&scouts).is_empty() {
+            break;
+        }
+        scouts = scout::list().unwrap_or_default();
+        status::fix(control, &load_all_records()?, id).await?;
+        found = wait_until(control, id, Duration::from_secs(5), |found| found.left_out(&scouts).is_empty())?;
+    }
+    let left: Vec<String> = found.left_out(&scouts).iter().map(|one| format!("{} ({})", one.id, one.state)).collect();
+    let seconds = start.elapsed().as_secs_f64();
+    ensure!(
+        left.is_empty(),
+        "{id} is at {}%, but after {seconds:.0} s these machines do not match that: {}. The worker keeps trying until {id} is withdrawn",
+        found.share,
+        left.join(", ")
+    );
+    Ok((found, seconds))
 }
 
 /// Reads a verdict and checks that it accepts the code with this SHA-256.
@@ -106,6 +142,8 @@ fn vouched(verdict: &Path, sha256: &str) -> anyhow::Result<String> {
 /// 2. Writes a record with share 0 to reserve the layer names.
 /// 3. Builds the code layer and the door layer above the parent.
 /// 4. Sets the requested share in the record and waits until the machines match it.
+///
+/// `share` is not limited by the number of judged calls. Only `rollout` checks that.
 #[allow(clippy::too_many_arguments)]
 pub async fn apply(
     control: &Control,
@@ -172,7 +210,8 @@ pub async fn apply(
         }
         let again = Record { share: share.min(100), author: author.to_string(), ..now[at].clone() };
         record::keep(Path::new(RECORDS), &again)?;
-        let (has_it, running, seconds) = wait_settled(control, &again.id, Duration::from_secs(60))?;
+        let (found, seconds) = deliver(control, &again.id).await?;
+        let (has_it, running) = (found.counts.has_it, found.running);
         let Record { id, share, parent, order, rests_on, .. } = again;
         return Ok(ApplyResult { id, share, parent, order, rests_on, has_it, running, seconds });
     }
@@ -249,7 +288,7 @@ pub async fn apply(
     rec.share = share.min(100);
     record::keep(records_dir, &rec)?;
 
-    let (has_it, running, seconds) = wait_settled(control, &id, Duration::from_secs(60))?;
+    let (found, seconds) = deliver(control, &id).await?;
 
     Ok(ApplyResult {
         id,
@@ -257,8 +296,8 @@ pub async fn apply(
         parent: rec.parent,
         order: rec.order,
         rests_on,
-        has_it,
-        running,
+        has_it: found.counts.has_it,
+        running: found.running,
         seconds,
     })
 }
@@ -349,12 +388,13 @@ pub fn mend_layers(control: &Control, id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Changes the share (0 to 100) of an existing record and waits until the running machines match it.
-pub async fn set_share(control: &Control, id: &str, share: u8) -> anyhow::Result<(usize, usize, f64)> {
+/// Changes the share (0 to 100) of an existing record and waits until the running machines match it. It is an error if
+/// one of them does not. Returns their state and the seconds it took.
+pub async fn set_share(control: &Control, id: &str, share: u8) -> anyhow::Result<(RecordStatus, f64)> {
     if share == 0 {
         let start = Instant::now();
         withdraw(control, id).await?;
-        return Ok((0, wait_settled(control, id, Duration::ZERO)?.1, start.elapsed().as_secs_f64()));
+        return Ok((wait_until(control, id, Duration::ZERO, |_| true)?, start.elapsed().as_secs_f64()));
     }
     let _lock = Lock::acquire(Duration::from_secs(60))?;
     let mut records = load_all_records()?;
@@ -369,16 +409,12 @@ pub async fn set_share(control: &Control, id: &str, share: u8) -> anyhow::Result
         record::keep(Path::new(RECORDS), &records[other])?;
     }
     record::keep(Path::new(RECORDS), &records[at])?;
-    let mut settled = wait_settled(control, id, Duration::from_secs(60))?;
-    // A machine that wrote to such a page has its own copy, which hides the layer.
-    if !status::fix(control, &records, id).await?.is_empty() {
-        settled = wait_settled(control, id, Duration::from_secs(5))?;
-    }
+    let delivered = deliver(control, id).await?;
     // Improvements that rest on this one and are still active come back with it.
     for higher in resting_on(&records, id).iter().skip(1) {
-        wait_settled(control, higher, Duration::from_secs(60))?;
+        deliver(control, higher).await?;
     }
-    Ok(settled)
+    Ok(delivered)
 }
 
 /// `id` and every improvement that rests on it, highest last.
@@ -399,13 +435,15 @@ pub fn resting_on(records: &[Record], id: &str) -> Vec<String> {
 /// Waits until no running machine has a door of `ids`, and repairs machines that have their own copy of the page.
 /// Returns the doors that are still open.
 async fn close(control: &Control, records: &[Record], ids: &[String]) -> anyhow::Result<Vec<String>> {
+    // These waits may time out, because the doors that are still open are counted at the end.
+    let closed = |found: &RecordStatus| found.counts.going_out == 0;
     // The worker removes a door within moments. If a machine has its own copy of the page, only `fix` can remove it.
     for id in ids {
-        wait_settled(control, id, Duration::from_secs(1))?;
+        wait_until(control, id, Duration::from_secs(1), closed)?;
         status::fix(control, records, id).await?;
     }
     for id in ids {
-        wait_settled(control, id, Duration::from_secs(30))?;
+        wait_until(control, id, Duration::from_secs(30), closed)?;
     }
     let mut left = Vec::new();
     for id in ids {

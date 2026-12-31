@@ -81,6 +81,15 @@ An improvement is described by a record, a small JSON file. The record says whic
 
 A hash of the VM's ID decides whether the VM belongs to the first 5%. The same VMs are therefore chosen every time, and nothing has to be stored.
 
+`kinship rollout` raises the percentage step by step:
+
+- **Before a step**, it checks whether the step would reach every running VM that can have the improvement. That needs 1,000 equal live calls, including those of the first verdict. If some are missing, it judges more calls first, with at most three more verdicts. If that is not enough, it withdraws the version. In a large family, 5% and 25% are smaller groups, so those steps need fewer calls. In a family with one running VM, the first step already needs all of them.
+- **After a step**, it reads the memory of every running VM. If a VM that should have the improvement does not get it within about a minute, also after a repair, the step has failed and the version is withdrawn.
+
+`kinship spread` and `kinship cycle` roll out in the same way. `kinship apply` and `kinship share` change the percentage by hand. They also fail if a VM is left out, but they do not count calls, and they leave the withdrawal to you.
+
+All of this is about the VMs on one server. [More than one server](limits.md#more-than-one-server) explains what to do in a cluster.
+
 A withdrawal is first noted in memory and then written to disk. Doors therefore close without waiting for a slow disk.
 
 ## Use one version in several families
