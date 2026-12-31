@@ -22,6 +22,17 @@ I did not change the workloads after I saw the results. The summary of each task
 - **Data preparation** reads web pages from `.warc.gz` files, extracts the text, drops poor pages and duplicates, and writes `.jsonl.gz` files.
 - **An RL rollout** creates a new VM, clones a repository, applies a change, runs the tests, and returns a reward. A single rollout varies by more than the gain. I therefore ran 1,440 of them, and the table shows the mean gain. Its 95% confidence interval is 7.3% to 10.1%. The interval for the original against itself includes zero.
 
+### How to read the chart
+
+![How much more work agents, data preparation and RL rollouts get done](../demo/results/whole-jobs.svg)
+
+Each row is one kind of work. The number on the right is the gain: +17.9% means that a VM finishes 17.9% more tasks in the same CPU time.
+
+- **The dot** is the typical gain, the median of all rounds.
+- **The line** goes from the worst round to the best round. A short line means a steady result. If a line crosses 0%, some rounds were slower than before.
+- **The thick rows** are whole jobs. The thin rows under "AI agents" show the four tasks of that job. Most of its gain comes from the two tasks that clone a git repository.
+- **The RL row** shows the mean of 1,440 short runs and its 95% confidence interval.
+
 ## The improved functions
 
 | Function | File | Share of CPU time | Speedup on live calls | Size of the new code |
@@ -76,7 +87,7 @@ I ran `kinship cycle --rounds 2 --spread` on the agent family with an AI model, 
 
 ## Repeat the measurements
 
-Create the families as described in the [README](../README.md#build-and-run), and run `demo/vm/pin.sh` on your computer. Then run these commands in the VM:
+Create the families as described in the [README](../README.md#how-to-run-it), and run `demo/vm/pin.sh` on your computer. Then run these commands in the VM:
 
 | Command | Measures |
 |---|---|

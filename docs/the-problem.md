@@ -30,7 +30,7 @@ AI agents, RL training, and data jobs run in VMs, and thousands of these VMs are
 
 ![One snapshot with Ubuntu, git, zlib, and Python is copied into 10,000 agent VMs. Each of them contains the same slow SHA-1 function](../assets/problem.png)
 
-At that scale, small gains matter. Google reports that a better scheduling method, found by an AI, ["continuously recovers, on average, 0.7% of Google's worldwide compute resources"](https://deepmind.google/en/blog/alphaevolve-a-gemini-powered-coding-agent-for-designing-advanced-algorithms/). [The README](../README.md#why-this-matters-for-ai-clusters) shows how many sandboxes AI companies run, and what my measured gains would mean for 1,000 servers.
+At that scale, small gains matter. Google reports that a better scheduling method, found by an AI, ["continuously recovers, on average, 0.7% of Google's worldwide compute resources"](https://deepmind.google/en/blog/alphaevolve-a-gemini-powered-coding-agent-for-designing-advanced-algorithms/). [Why this matters for AI clusters](ai-clusters.md) shows how many sandboxes AI companies run, and what my measured gains would mean for 1,000 servers.
 
 ## Why not just update git?
 

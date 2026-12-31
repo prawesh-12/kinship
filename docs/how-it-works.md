@@ -1,6 +1,6 @@
 # How Kinship works
 
-[The problem that Kinship solves](the-problem.md) explains why Kinship exists. This page explains what happens between "this function is slow" and "every VM uses a faster one". The [README](../README.md) defines the words family, card, improvement, door, scout, and twin.
+[The problem that Kinship solves](the-problem.md) explains why Kinship exists. This page explains what happens between "this function is slow" and "every VM uses a faster one". [How to use Kinship](usage.md#words-that-kinship-uses) defines the words family, card, improvement, door, scout, and twin.
 
 ![The architecture: the kinship command samples VMs and stops scouts through virtax-vmm, replays calls in a twin, and creates records. virtax-worker applies the records through the kernel module, which inserts new layers above the shared memory of the VMs](../assets/architecture.png)
 
