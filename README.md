@@ -2,6 +2,10 @@
 
 **Kinship is a command-line tool for servers that run [virtax](https://github.com/boxd-sh/virtax) microVMs. It speeds up a slow library function in every running copy of a VM at once, without a restart.**
 
+<p align="center">
+  <a href="https://youtu.be/7vN_sIggoK4"><img src="assets/demo-video.jpg" alt="Watch the demo video on YouTube" width="800"></a>
+</p>
+
 ---
 
 ## Table of Contents
@@ -400,4 +404,11 @@ Kinship differs in two ways. One change reaches a whole family of VMs through th
 
 ## Licences
 
-`plan/`, `twin/`, `functions/`, `tool/guest/`, and the documentation are under Apache-2.0. The tool links to virtax's core, so it has the same licence: PolyForm Noncommercial 1.0.0, with virtax's exception for small companies. Code from zlib keeps the zlib licence, and code from git's sha1dc keeps the MIT licence. My changes to virtax keep the licence of the part they are in, which is GPL-2.0-only for the kernel module. [REUSE.toml](REUSE.toml) lists the licence of each file.
+| Part | Licence |
+|---|---|
+| `plan/`, `twin/`, `functions/`, `tool/guest/`, `tool/tests/fuzz/`, and the documentation | [Apache-2.0](LICENSE-APACHE) |
+| The rest of the tool and the demo. The tool links to virtax's core, so it has the same licence | [PolyForm Noncommercial 1.0.0, with virtax's exception for small companies](LICENSE.md) |
+| Code from zlib | [zlib](functions/libz.so.1/LICENSE.txt) |
+| Code from git's sha1dc | [MIT](functions/git/at_374dc0/reference/LICENSE.txt) |
+
+My changes to virtax keep the licence of the part they are in, which is GPL-2.0-only for the kernel module. [REUSE.toml](REUSE.toml) lists the licence of each file.

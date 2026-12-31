@@ -1,7 +1,7 @@
 version = 1
 SPDX-PackageName = "Kinship"
 
-# When more than one entry matches a file, the last one wins.
+# When more than one entry matches a file, the last one wins. README.md links the text of each licence.
 
 # The tool links virtax's core, so it is under the core's licence. So are the scripts of the lab.
 [[annotations]]
